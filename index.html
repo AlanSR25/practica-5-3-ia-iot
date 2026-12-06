@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="es" data-bs-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Práctica 5.3 · IA para IoT (Control por Voz con Gemini / Groq + AWS)</title>
+  <link rel="icon" type="image/svg+xml" href="assets/icons/favicon.svg" />
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet" />
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet" />
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+  <!-- Encabezado con 4 indicadores separados: IA, API AWS, WSS y RDS -->
+  <header class="border-bottom border-secondary-subtle bg-black bg-opacity-50 py-2 sticky-top">
+    <div class="container">
+      <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <div class="d-flex align-items-center gap-2">
+          <img src="assets/icons/favicon.svg" alt="Icono IA Voz IoT" width="32" height="32" />
+          <div>
+            <h1 class="h6 mb-0 fw-bold text-white">Práctica 5.3 · IA para IoT (Control por Voz)</h1>
+            <small class="text-secondary">Gemini / Groq · Propuesta JSON Validada · REST &amp; WSS AWS</small>
+          </div>
+        </div>
+
+        <div class="d-flex flex-wrap align-items-center gap-2">
+          <span id="badgeIa" class="badge bg-secondary">IA Auxiliar: Comprobando</span>
+          <span id="badgeWs" class="badge bg-secondary">WSS: Desconectado</span>
+          <span id="badgeApi" class="badge bg-secondary">API AWS: Comprobando</span>
+          <span id="badgeRds" class="badge bg-secondary">RDS: Sin verificar</span>
+          <button id="btnAuthModal" class="btn btn-sm btn-outline-info" type="button">
+            <i class="bi bi-shield-lock me-1"></i><span id="btnAuthLabel">Configurar / Login</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main class="container py-3 flex-grow-1">
+    <div id="alertFeedback" class="alert alert-info py-2 small d-none" role="status" aria-live="polite"></div>
+
+    <div class="row g-3">
+      <!-- Columna izquierda: Micrófono, onda de audio, controles, propuesta IA y DETENER -->
+      <div class="col-12 col-lg-7">
+        <section class="ia-card p-3 h-100" aria-label="Captura de voz y propuesta de IA">
+          <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+            <div class="d-flex align-items-center gap-2">
+              <span id="badgeEstadoSistema" class="state-pill bg-secondary text-white">DESARMADO</span>
+              <span id="badgeModoOperacion" class="badge bg-info text-dark">MODO LOCAL (Simulación)</span>
+            </div>
+            <span id="txtGrabacionTimer" class="badge bg-dark border border-secondary">0.0 s / 8 s</span>
+          </div>
+
+          <!-- Aviso de privacidad explícito (sección 10.5) -->
+          <div class="alert alert-secondary py-2 small mb-3">
+            <i class="bi bi-info-circle text-info me-1"></i>
+            <strong>Aviso de privacidad:</strong> Al grabar, tu clip de voz (máx. 8 s / 2 MB) se envía al proveedor externo seleccionado (Gemini o Groq) a través del servicio auxiliar. No grabes a terceros ni datos sensibles.
+          </div>
+
+          <!-- Onda de audio en vivo -->
+          <div class="waveform-box mb-3">
+            <canvas id="waveformCanvas" width="600" height="96" aria-label="Visualización de onda de audio"></canvas>
+          </div>
+
+          <!-- Controles de grabación -->
+          <div class="row g-2 mb-3">
+            <div class="col-4">
+              <button id="btnGrabar" type="button" class="btn btn-primary btn-touch w-100 fw-semibold">
+                <i class="bi bi-mic-fill me-1"></i>Grabar
+              </button>
+            </div>
+            <div class="col-4">
+              <button id="btnFinalizar" type="button" class="btn btn-success btn-touch w-100 fw-semibold" disabled>
+                <i class="bi bi-stop-fill me-1"></i>Finalizar
+              </button>
+            </div>
+            <div class="col-4">
+              <button id="btnCancelarGrabacion" type="button" class="btn btn-outline-secondary btn-touch w-100" disabled>
+                <i class="bi bi-x-circle me-1"></i>Cancelar
+              </button>
+            </div>
+          </div>
+
+          <!-- Botón DETENER prioritario directo e independiente de la IA -->
+          <div class="mb-3">
+            <button
+              id="btnDetenerDirecto"
+              type="button"
+              class="btn btn-stop-emergency w-100 d-flex align-items-center justify-content-center gap-2"
+              accesskey="s"
+              aria-label="Detener directamente comando 9 sin IA (Espacio o Escape)"
+            >
+              <i class="bi bi-octagon-fill fs-5"></i>
+              <span>DETENER DIRECTO (9 · Sin IA) · [Espacio / Esc]</span>
+            </button>
+          </div>
+
+          <!-- Tarjeta de Propuesta IA + Confirmación explícita obligatoria -->
+          <div id="cardPropuesta" class="p-3 rounded bg-black bg-opacity-35 border border-info-subtle mb-3">
+            <h2 class="h6 fw-bold text-info mb-2">
+              <i class="bi bi-stars me-1"></i>Propuesta de la IA (Requiere Confirmación Explícita)
+            </h2>
+            <div class="row g-2 mb-2">
+              <div class="col-12 col-sm-6">
+                <div class="telemetry-label">Transcripción</div>
+                <div id="txtTranscripcion" class="fw-semibold text-white">—</div>
+              </div>
+              <div class="col-12 col-sm-6">
+                <div class="telemetry-label">Código Real Propuesto</div>
+                <div id="txtPropuestaCodigo" class="fw-bold text-warning">Sin propuesta vigente</div>
+              </div>
+            </div>
+            <small id="txtPropuestaMotivo" class="text-secondary d-block mb-2">
+              Graba una instrucción o usa el texto de prueba.
+            </small>
+            <pre id="txtPropuestaJson" class="json-preview mb-3">{}</pre>
+            <div class="row g-2">
+              <div class="col-6">
+                <button id="btnConfirmarPropuesta" type="button" class="btn btn-success btn-touch w-100 fw-bold" disabled>
+                  <i class="bi bi-check-circle me-1"></i>Confirmar y Enviar
+                </button>
+              </div>
+              <div class="col-6">
+                <button id="btnRechazarPropuesta" type="button" class="btn btn-outline-danger btn-touch w-100" disabled>
+                  <i class="bi bi-x-octagon me-1"></i>Rechazar
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Selector de proveedor IA, vehículo y modo -->
+          <div class="p-2 rounded bg-black bg-opacity-25 border border-secondary-subtle">
+            <div class="row g-2 align-items-end">
+              <div class="col-6 col-md-4">
+                <label for="selectProveedor" class="form-label small text-secondary mb-1">Proveedor IA (Gratis)</label>
+                <select id="selectProveedor" class="form-select form-select-sm bg-dark text-white border-secondary">
+                  <option value="gemini">Google Gemini (Audio)</option>
+                  <option value="groq">Groq (Whisper + Chat)</option>
+                </select>
+              </div>
+              <div class="col-6 col-md-4">
+                <label for="selectVehiculo" class="form-label small text-secondary mb-1">Vehículo objetivo</label>
+                <select id="selectVehiculo" class="form-select form-select-sm bg-dark text-white border-secondary">
+                  <option value="2">Unidad #2 (Comprador)</option>
+                  <option value="1">Unidad #1 (Exhibición)</option>
+                </select>
+              </div>
+              <div class="col-6 col-md-2">
+                <button id="btnModoLocal" type="button" class="btn btn-sm btn-info w-100 fw-semibold">Local</button>
+              </div>
+              <div class="col-6 col-md-2">
+                <button id="btnArmarEnvio" type="button" class="btn btn-sm btn-outline-success w-100 fw-semibold">Habilitar Envío</button>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- Columna derecha: Telemetría, entrada de texto de respaldo y consola -->
+      <div class="col-12 col-lg-5 d-flex flex-column gap-3">
+        <!-- Telemetría separada -->
+        <section class="ia-card p-3" aria-label="Telemetría REST, WSS y latencia IA">
+          <h2 class="h6 fw-bold text-white mb-2">
+            <i class="bi bi-activity text-info me-1"></i>Telemetría (Propuesta ≠ HTTP ≠ WSS ≠ Físico)
+          </h2>
+          <div class="row g-2">
+            <div class="col-12">
+              <div class="telemetry-box">
+                <div class="telemetry-label">Latencia Interpretación IA</div>
+                <div id="telLatencia" class="telemetry-value text-info">0 ms</div>
+              </div>
+            </div>
+            <div class="col-6">
+              <div class="telemetry-box h-100">
+                <div class="telemetry-label">Aceptación HTTP</div>
+                <div id="telHttp" class="telemetry-value">—</div>
+                <small id="telHttpMeta" class="text-secondary">Pendiente</small>
+              </div>
+            </div>
+            <div class="col-6">
+              <div class="telemetry-box h-100">
+                <div class="telemetry-label">Último Evento WSS</div>
+                <div id="telWs" class="telemetry-value">—</div>
+                <small id="telWsMeta" class="text-secondary">Evento servidor ≠ físico</small>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Entrada de texto de prueba (respaldo sin micrófono, sección 3.4) -->
+        <section class="ia-card p-3 border-warning" aria-label="Entrada de texto de prueba sin micrófono">
+          <h2 class="h6 fw-bold text-warning mb-1">
+            <i class="bi bi-keyboard me-1"></i>Entrada de Texto de Prueba (Respaldo sin Micrófono)
+          </h2>
+          <small class="text-secondary d-block mb-2">
+            Si no tienes micrófono o se denegó el permiso, prueba una frase en español contra el mismo servicio IA:
+          </small>
+          <div class="input-group input-group-sm">
+            <input id="inputTextoPrueba" type="text" class="form-control bg-dark text-white border-secondary" placeholder="Ej: levanta la pala, avanza un poco, no gires..." />
+            <button id="btnEnviarTextoPrueba" type="button" class="btn btn-warning text-dark fw-semibold">Interpretar</button>
+          </div>
+        </section>
+
+        <!-- Consola con hora -->
+        <section class="ia-card p-3" aria-label="Consola de eventos">
+          <div class="d-flex justify-content-between align-items-center mb-2">
+            <h2 class="h6 fw-bold text-white mb-0">
+              <i class="bi bi-terminal text-success me-1"></i>Consola de Eventos
+            </h2>
+            <button id="btnLimpiarConsola" type="button" class="btn btn-sm btn-outline-secondary py-0 px-2">Limpiar</button>
+          </div>
+          <div id="consoleBox" class="console-box" role="log" aria-live="polite"></div>
+        </section>
+      </div>
+    </div>
+
+    <!-- Tabla de frases naturales y catálogo real -->
+    <section class="ia-card p-3 mt-3" aria-label="Frases naturales y catálogo real">
+      <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+        <h2 class="h6 fw-bold text-white mb-0">
+          <i class="bi bi-chat-quote text-info me-1"></i>Frases en Español y Catálogo Real AWS
+        </h2>
+        <small id="txtCatalogoEstado" class="text-secondary">Catálogo base cargado (inicia sesión para sincronizar con RDS)</small>
+      </div>
+      <div class="table-responsive">
+        <table class="table table-dark table-sm table-hover mb-0 small">
+          <thead>
+            <tr>
+              <th>Ejemplos de Frases Naturales</th>
+              <th>Código Canónico IA</th>
+              <th>Código Real RDS</th>
+              <th>Duración Acotada</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td>"Avanza", "Muévete hacia adelante"</td><td><code>AVANZAR</code></td><td><code>1</code></td><td>500–1000 ms</td></tr>
+            <tr><td>"Retrocede", "Ve hacia atrás", "Reversa"</td><td><code>RETROCEDER</code></td><td><code>2</code></td><td>500–1000 ms</td></tr>
+            <tr><td>"Gira a la izquierda", "Voltea izquierda"</td><td><code>GIRAR_IZQUIERDA</code></td><td><code>3</code></td><td>500–1000 ms</td></tr>
+            <tr><td>"Gira a la derecha", "Voltea derecha"</td><td><code>GIRAR_DERECHA</code></td><td><code>4</code></td><td>500–1000 ms</td></tr>
+            <tr><td>"Levanta la pala", "Sube el brazo"</td><td><code>SUBIR_PALA</code></td><td><code>5</code></td><td>500–1000 ms</td></tr>
+            <tr><td>"Baja la pala", "Baja el brazo"</td><td><code>BAJAR_PALA</code></td><td><code>6</code></td><td>500–1000 ms</td></tr>
+            <tr><td>"Enciende las luces", "Apaga la luz"</td><td><code>LUCES</code></td><td><code>7</code></td><td>500–1000 ms</td></tr>
+            <tr><td>"Grabar secuencia", "Reproducir memoria"</td><td><code>GRABAR_SECUENCIA</code></td><td><code>8</code></td><td>500–1000 ms</td></tr>
+            <tr><td>"Detente", "Para", "Alto" (o botón rojo directo)</td><td><code>DETENER</code></td><td><code>9</code></td><td>0 ms (Inmediato)</td></tr>
+            <tr class="table-danger"><td>"No avances", "Avanza y gira", silencio, "Hola"</td><td><code>null (Rechazado)</code></td><td>—</td><td>Sin movimiento</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <!-- Modal de Autenticación y URLs -->
+  <div class="modal fade" id="modalAuth" tabindex="-1" aria-labelledby="modalAuthLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+      <div class="modal-content bg-dark border border-info">
+        <div class="modal-header border-secondary-subtle">
+          <h5 class="modal-title text-white fw-bold" id="modalAuthLabel">
+            <i class="bi bi-shield-lock text-info me-2"></i>Configuración y Login AWS
+          </h5>
+          <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+        </div>
+        <div class="modal-body">
+          <div id="authErrorAlert" class="alert alert-danger py-2 small d-none"></div>
+          <form id="formAuth">
+            <div class="mb-2">
+              <label for="authCorreo" class="form-label small text-secondary">Correo registrado en AWS</label>
+              <input id="authCorreo" type="email" class="form-control bg-dark text-white border-secondary" required autocomplete="username" placeholder="usuario@dominio.com" />
+            </div>
+            <div class="mb-2">
+              <label for="authPassword" class="form-label small text-secondary">Contraseña</label>
+              <input id="authPassword" type="password" class="form-control bg-dark text-white border-secondary" required autocomplete="current-password" placeholder="••••••••" />
+            </div>
+            <div class="mb-2">
+              <label for="authApiUrl" class="form-label small text-secondary">URL Base HTTPS (21 APIs AWS)</label>
+              <input id="authApiUrl" type="url" class="form-control form-control-sm bg-dark text-white border-secondary" required />
+            </div>
+            <div class="mb-3">
+              <label for="authAiUrl" class="form-label small text-secondary">URL Servicio Auxiliar IA (puerto 8001 / HTTPS)</label>
+              <input id="authAiUrl" type="url" class="form-control form-control-sm bg-dark text-white border-secondary" required />
+            </div>
+            <button type="submit" class="btn btn-info text-dark fw-bold w-100 btn-touch">
+              <i class="bi bi-box-arrow-in-right me-1"></i>Iniciar Sesión y Conectar WSS
+            </button>
+          </form>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Créditos obligatorios -->
+  <footer>
+    <div class="container text-center">
+      <p class="mb-0 small">
+        Desarrollado por <strong class="text-white">Alan Santiago Rodríguez</strong> (Matrícula: 22200767) · 2026
+      </p>
+      <small class="text-secondary">
+        TecNM Campus Pachuca · Implementación de Soluciones IoT · Práctica 5.3 IA para IoT (Gemini / Groq + GitHub Pages + AWS)
+      </small>
+    </div>
+  </footer>
+
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

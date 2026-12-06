@@ -1,0 +1,375 @@
+/**
+ * app.js - Orquestador principal de la Práctica 5.3 (Control por Voz con IA para IoT).
+ * Une AudioManager, AiClient, VoiceCommandController, ApiClient, WsClient y UI.
+ */
+
+import { CONFIG } from "./config.js";
+import { AudioManager } from "./audio-manager.js";
+import { AiClient } from "./ai-client.js";
+import { VoiceCommandController } from "./command-controller.js";
+import { ApiClient, createRestCommandAdapter } from "./api-client.js";
+import { WsClient, WsStatus } from "./ws-client.js";
+import { VoiceUiManager } from "./ui.js";
+
+const ui = new VoiceUiManager();
+const api = new ApiClient();
+const ws = new WsClient();
+const aiClient = new AiClient({ getToken: () => api.getToken() });
+
+let apiAvailable = false;
+let wsAvailable = false;
+let aiAvailable = false;
+
+function getSelectedVehicleId() {
+  return Number(ui.dom.selectVehiculo?.value || CONFIG.DEFAULT_VEHICLE_ID);
+}
+
+function getSelectedProvider() {
+  return ui.dom.selectProveedor?.value || "gemini";
+}
+
+const commandAdapter = createRestCommandAdapter(api, getSelectedVehicleId);
+const controller = new VoiceCommandController({
+  catalogoReal: CONFIG.CATALOGO_REAL,
+  commandAdapter,
+  onStateChange: (state, detail) => {
+    ui.setSystemState(state, controller.armed);
+    if (detail) ui.log("ESTADO", `${state} · ${detail}`);
+  },
+  onEvent: (ev) => {
+    if (ev.type === "PROPOSAL_READY") {
+      ui.renderProposal(ev.proposal);
+      ui.log("IA", `Propuesta lista: "${ev.proposal.transcripcion}" → ${ev.proposal.codigo} (#${ev.proposal.codigo_numerico}). Requiere confirmación.`, "info");
+    } else if (ev.type === "PROPOSAL_REJECTED") {
+      ui.renderProposal(ev.proposal);
+      ui.log("IA", `Rechazada: ${ev.proposal.motivo}`, "warn");
+    } else if (ev.type === "PROPOSAL_CANCELLED") {
+      ui.renderProposal(null);
+      ui.log("IA", ev.message, "warn");
+    } else if (ev.type === "LOCAL_SIMULATED") {
+      ui.updateHttpStatus("Simulación local", `${ev.commandName} (#${ev.code}) sin HTTP`);
+      ui.log("LOCAL", `Comando simulado: ${ev.commandName} (#${ev.code}) [${ev.origen}]`, "info");
+    } else if (ev.type === "REMOTE_REQUESTED") {
+      ui.updateHttpStatus("Enviando POST...", `${ev.commandName} (#${ev.code})`);
+      ui.log("REST", `POST /vehiculos/${getSelectedVehicleId()}/movimiento → ${ev.commandName} (#${ev.code})`, "info");
+    } else if (ev.type === "REMOTE_ACCEPTED") {
+      ui.updateHttpStatus("HTTP 200 OK", `${ev.response?.comando || ev.commandName} aceptado`);
+      ui.log("REST", `HTTP 200 Aceptado: ${ev.response?.comando || ev.commandName} (#${ev.code})`, "success");
+    } else if (ev.type === "REMOTE_ERROR") {
+      ui.updateHttpStatus(`Error ${ev.error?.status || "RED"}`, ev.error?.message || "Fallo REST");
+      ui.log("ERROR", `Fallo REST: ${ev.error?.message}. Sistema DESARMADO.`, "error");
+      ui.showAlert(`Error HTTP: ${ev.error?.message}. Se desarmó el envío por seguridad.`, "danger");
+    } else if (ev.type === "AI_ERROR") {
+      ui.renderProposal(null);
+      ui.log("IA-ERROR", ev.error?.message || "Error consultando IA", "error");
+      ui.showAlert(ev.error?.message || "Error consultando el servicio auxiliar de IA.", "danger");
+    }
+  },
+});
+
+async function procesarAudioGrabado({ blob, mimeType, durationMs }) {
+  if (!blob) return;
+  const proveedor = getSelectedProvider();
+  controller.marcarInterpretando(proveedor);
+  try {
+    const proposal = await aiClient.interpretAudio({ blob, mimeType, durationMs, provider: proveedor });
+    controller.recibirPropuesta(proposal);
+  } catch (err) {
+    controller.registrarErrorIA(err);
+  }
+}
+
+const audioManager = new AudioManager({
+  waveformCanvas: ui.dom.waveformCanvas,
+  onAutoStop: (data) => {
+    ui.log("AUDIO", "Límite de 8 s alcanzado: enviando audio al servicio auxiliar IA...", "warn");
+    procesarAudioGrabado(data);
+  },
+  onElapsedTick: (elapsed, max) => ui.setRecordingTimer(elapsed, max),
+});
+
+// =========================================================================
+// SALUD INDEPENDIENTE: IA AUXILIAR, API AWS, RDS Y WSS
+// =========================================================================
+async function checkAllHealth() {
+  // 1. 21 APIs AWS + Amazon RDS
+  try {
+    const data = await api.getHealth();
+    apiAvailable = data?.api === "ok";
+    const rdsStatus = data?.base_de_datos === "ok" ? "ok" : data?.base_de_datos ? "error" : "unverified";
+    ui.setApiAndRdsStatus({ apiOk: apiAvailable, rdsStatus });
+  } catch {
+    apiAvailable = false;
+    ui.setApiAndRdsStatus({ apiOk: false, rdsStatus: "unverified" });
+    if (controller.armed) {
+      await controller.desarmar("API AWS no disponible", false);
+      ui.showAlert("API AWS no disponible: se desarmó el envío automáticamente.", "danger");
+    }
+  }
+
+  // 2. Servicio auxiliar de IA (/health en puerto 8001 o proxy HTTPS)
+  try {
+    const iaData = await aiClient.getHealth();
+    aiAvailable = iaData?.servicio === "ok";
+    const provs = iaData?.proveedores_configurados || {};
+    const activos = Object.entries(provs)
+      .filter(([, ok]) => ok)
+      .map(([k]) => k.toUpperCase())
+      .join("/");
+    ui.setIaStatus(aiAvailable, activos ? `IA Auxiliar: OK (${activos})` : "IA Auxiliar: Sin API Key");
+  } catch {
+    aiAvailable = false;
+    ui.setIaStatus(false, "IA Auxiliar: No disponible");
+  }
+}
+
+async function sincronizarCatalogoYVehiculos() {
+  if (!api.getToken()) return;
+  try {
+    const unidades = await api.getMisVehiculos();
+    if (Array.isArray(unidades) && unidades.length > 0) {
+      const curId = getSelectedVehicleId();
+      const targetId = unidades.some((u) => Number(u.id_vehiculo) === curId) ? curId : unidades[0].id_vehiculo;
+      ui.setVehiclesOptions(unidades, targetId);
+    }
+  } catch (err) {
+    ui.log("REST", `No se pudo listar Mis Vehículos: ${err.message}`, "warn");
+  }
+  await sincronizarCatalogoUnidad(getSelectedVehicleId());
+}
+
+async function sincronizarCatalogoUnidad(vehicleId) {
+  if (!api.getToken()) return;
+  try {
+    const cmds = await api.getComandos(vehicleId);
+    const activos = (cmds || []).filter((c) => c.activo).map((c) => Number(c.codigo));
+    controller.setEnabledCatalogCodes(activos);
+    if (ui.dom.txtCatalogoEstado) {
+      ui.dom.txtCatalogoEstado.textContent = `Catálogo real RDS Unidad #${vehicleId}: códigos [${activos.join(", ")}]`;
+    }
+  } catch (err) {
+    controller.setEnabledCatalogCodes(null);
+    ui.log("CATÁLOGO", `Error al consultar catálogo: ${err.message}`, "warn");
+  }
+}
+
+function conectarWssUnidad() {
+  const token = api.getToken();
+  if (!token) {
+    ws.disconnect("Sin sesión");
+    return;
+  }
+  ws.connect({ wsBaseUrl: api.getWsBaseUrl(), vehicleId: getSelectedVehicleId(), token });
+}
+
+// =========================================================================
+// EVENTOS DE INTERFAZ, GRABACIÓN, CONFIRMACIÓN Y SEGURIDAD
+// =========================================================================
+function bindEvents() {
+  ui.dom.btnGrabar?.addEventListener("click", async () => {
+    try {
+      ui.hideAlert();
+      ui.renderProposal(null);
+      ui.setRecordingTimer(0, CONFIG.AUDIO.MAX_DURATION_MS);
+      await audioManager.startRecording();
+      controller.marcarGrabando();
+      ui.log("AUDIO", "Micrófono activo (máx. 8 s / 2 MB). Pronuncia una sola instrucción en español.");
+    } catch (err) {
+      ui.showAlert(`No se pudo acceder al micrófono: ${err.message}. Puedes usar la entrada de texto de prueba.`, "warning");
+      ui.log("AUDIO", err.message, "warn");
+    }
+  });
+
+  ui.dom.btnFinalizar?.addEventListener("click", async () => {
+    const res = await audioManager.stopRecording();
+    if (!res.cancelled && res.blob) {
+      await procesarAudioGrabado(res);
+    }
+  });
+
+  ui.dom.btnCancelarGrabacion?.addEventListener("click", () => {
+    audioManager.cancelRecording();
+    controller.cancelarPropuesta("Grabación cancelada por usuario");
+    ui.setRecordingTimer(0, CONFIG.AUDIO.MAX_DURATION_MS);
+  });
+
+  // Respaldo de entrada de texto de prueba (cuando no hay micrófono o se deniega permiso)
+  ui.dom.btnEnviarTextoPrueba?.addEventListener("click", async () => {
+    const text = ui.dom.inputTextoPrueba?.value.trim();
+    if (!text) return;
+    ui.hideAlert();
+    const proveedor = getSelectedProvider();
+    controller.marcarInterpretando(proveedor);
+    try {
+      const proposal = await aiClient.interpretText({ text, provider: proveedor });
+      controller.recibirPropuesta(proposal);
+    } catch (err) {
+      controller.registrarErrorIA(err);
+    }
+  });
+
+  ui.dom.btnConfirmarPropuesta?.addEventListener("click", async () => {
+    try {
+      await controller.confirmarPropuesta();
+      ui.renderProposal(null);
+    } catch (err) {
+      ui.showAlert(err.message, "warning");
+    }
+  });
+
+  ui.dom.btnRechazarPropuesta?.addEventListener("click", () => {
+    controller.cancelarPropuesta("Propuesta rechazada manualmente");
+  });
+
+  // DETENER directo e independiente de la IA (botón + teclado Espacio/Esc)
+  ui.dom.btnDetenerDirecto?.addEventListener("click", () => {
+    audioManager.cancelRecording();
+    ui.renderProposal(null);
+    controller.detenerDirecto("BOTON_DETENER_DIRECTO");
+  });
+
+  window.addEventListener("keydown", (e) => {
+    const tag = e.target?.tagName?.toUpperCase();
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+    if (e.code === "Space" || e.code === "Escape") {
+      e.preventDefault();
+      audioManager.cancelRecording();
+      ui.renderProposal(null);
+      controller.detenerDirecto(`TECLADO_${e.code.toUpperCase()}`);
+    }
+  });
+
+  ui.dom.btnModoLocal?.addEventListener("click", () => {
+    controller.setModoLocal();
+    ui.renderProposal(null);
+    ui.showAlert("Modo LOCAL activo: las confirmaciones se simulan sin enviar HTTP a AWS.", "info");
+  });
+
+  ui.dom.btnArmarEnvio?.addEventListener("click", async () => {
+    if (controller.armed) {
+      await controller.desarmar("Desarmado manual", apiAvailable);
+      ui.renderProposal(null);
+      return;
+    }
+    if (!api.getToken()) {
+      ui.showAlert("Inicia sesión con tu cuenta de AWS antes de habilitar el envío real.", "warning");
+      ui.authModal?.show();
+      return;
+    }
+    if (!apiAvailable || !wsAvailable) {
+      ui.showAlert("No se puede habilitar el envío real mientras API AWS o WSS no estén disponibles.", "danger");
+      return;
+    }
+    controller.armar();
+    ui.showAlert(`Envío real ARMADO hacia Unidad #${getSelectedVehicleId()}. Cada propuesta IA requerirá tu confirmación explícita.`, "success");
+  });
+
+  ui.dom.selectVehiculo?.addEventListener("change", async () => {
+    const id = getSelectedVehicleId();
+    if (controller.armed) await controller.desarmar("Cambio de vehículo", apiAvailable);
+    ui.renderProposal(null);
+    await sincronizarCatalogoUnidad(id);
+    conectarWssUnidad();
+  });
+
+  ui.dom.btnLimpiarConsola?.addEventListener("click", () => ui.clearConsole());
+
+  // Seguridad al ocultar página: cancelar grabación, invalidar propuestas y desarmar
+  document.addEventListener("visibilitychange", async () => {
+    if (document.hidden) {
+      if (audioManager.recording) audioManager.cancelRecording();
+      if (controller.armed || controller.pendingProposal) {
+        ui.renderProposal(null);
+        await controller.desarmar("Pestaña oculta (seguridad)", apiAvailable);
+      }
+    }
+  });
+
+  // Modal de Login y configuración de URLs
+  ui.dom.btnAuthModal?.addEventListener("click", async () => {
+    if (api.getToken()) {
+      await controller.desarmar("Cierre de sesión", apiAvailable);
+      ws.disconnect("Logout");
+      await api.logout();
+      ui.setAuthUser(null);
+      ui.log("AUTH", "Sesión cerrada y WSS desconectado.", "warn");
+    } else {
+      if (ui.dom.authApiUrl) ui.dom.authApiUrl.value = api.baseUrl;
+      if (ui.dom.authAiUrl) ui.dom.authAiUrl.value = aiClient.baseUrl;
+      ui.dom.authErrorAlert?.classList.add("d-none");
+      ui.authModal?.show();
+    }
+  });
+
+  ui.dom.formAuth?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const correo = ui.dom.authCorreo?.value.trim();
+    const password = ui.dom.authPassword?.value;
+    if (ui.dom.authApiUrl?.value.trim()) api.setBaseUrl(ui.dom.authApiUrl.value.trim());
+    if (ui.dom.authAiUrl?.value.trim()) aiClient.setBaseUrl(ui.dom.authAiUrl.value.trim());
+
+    try {
+      ui.dom.authErrorAlert?.classList.add("d-none");
+      const res = await api.login(correo, password);
+      ui.authModal?.hide();
+      ui.dom.formAuth.reset();
+      ui.setAuthUser(res.usuario);
+      ui.log("AUTH", `Autenticado como ${res.usuario.correo} (${res.usuario.rol}).`, "success");
+      await checkAllHealth();
+      await sincronizarCatalogoYVehiculos();
+      conectarWssUnidad();
+    } catch (err) {
+      if (ui.dom.authErrorAlert) {
+        ui.dom.authErrorAlert.textContent = err.message;
+        ui.dom.authErrorAlert.classList.remove("d-none");
+      }
+      ui.log("AUTH", `Error login: ${err.message}`, "error");
+    }
+  });
+
+  // Eventos WSS
+  ws.onStatusChange(async (status, detail) => {
+    wsAvailable = status === WsStatus.ONLINE;
+    ui.setWsStatus(status);
+    if (detail) ui.log("WSS", `${status}: ${detail}`, status === WsStatus.ONLINE ? "success" : "warn");
+    if (status !== WsStatus.ONLINE && controller.armed) {
+      ui.renderProposal(null);
+      await controller.desarmar("Desconexión WSS", apiAvailable);
+      ui.showAlert("WSS desconectado: se invalidaron propuestas y se desarmó el envío.", "danger");
+    }
+  });
+
+  ws.onMessage((msg) => {
+    const evento = msg.evento || "EVENTO_WSS";
+    const comando = msg.comando || msg.estado?.comando || "—";
+    const codigo = msg.codigo ?? msg.estado?.codigo ?? "—";
+    const hora = msg.timestamp ? new Date(msg.timestamp).toLocaleTimeString() : new Date().toLocaleTimeString();
+    ui.updateWsEvent(`${evento}: ${comando} (#${codigo})`, `Unidad #${msg.id_vehiculo} · ${hora} (evento ≠ físico)`);
+    ui.log("WSS", `Recibido ${evento} · Unidad #${msg.id_vehiculo} · ${comando} (#${codigo})`, "success");
+  });
+}
+
+async function bootstrap() {
+  bindEvents();
+  ui.renderProposal(null);
+  ui.setSystemState(controller.state, false);
+  ui.log("SISTEMA", "Aplicación IA por Voz 5.3 iniciada en modo DESARMADO / LOCAL.", "info");
+
+  await checkAllHealth();
+  setInterval(checkAllHealth, CONFIG.NETWORK.HEALTH_POLL_MS);
+
+  const storedUser = api.getStoredUser();
+  if (api.getToken() && storedUser) {
+    try {
+      const me = await api.getMe();
+      ui.setAuthUser(me);
+      await sincronizarCatalogoYVehiculos();
+      conectarWssUnidad();
+    } catch {
+      api.clearSession();
+      ui.setAuthUser(null);
+    }
+  }
+}
+
+bootstrap();
