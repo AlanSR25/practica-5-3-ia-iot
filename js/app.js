@@ -19,6 +19,7 @@ const aiClient = new AiClient({ getToken: () => api.getToken() });
 let apiAvailable = false;
 let wsAvailable = false;
 let aiAvailable = false;
+let autoArmPending = false;
 
 function getSelectedVehicleId() {
   return Number(ui.dom.selectVehiculo?.value || CONFIG.DEFAULT_VEHICLE_ID);
@@ -327,11 +328,45 @@ function bindEvents() {
     }
   });
 
+  // Botón Probar dentro del modal de Login: inicia sesión, conecta WSS y arma envío real automáticamente
+  ui.dom.btnProbarModal?.addEventListener("click", async () => {
+    try {
+      ui.hideAlert();
+      ui.authModal?.hide();
+      autoArmPending = true;
+
+      if (!api.getToken()) {
+        const res = await api.login("cliente1@gmail.com", "Cliente123!");
+        ui.setAuthUser(res.usuario);
+        ui.log("PROBAR", `Sesión rápida iniciada (${res.usuario.correo}).`, "success");
+      }
+
+      await checkAllHealth();
+      await sincronizarCatalogoYVehiculos();
+      conectarWssUnidad();
+
+      if (apiAvailable && wsAvailable) {
+        autoArmPending = false;
+        controller.armar();
+        ui.showAlert(`Modo Probar listo: envío real ARMADO hacia Unidad #${getSelectedVehicleId()}.`, "success");
+      }
+    } catch (err) {
+      autoArmPending = false;
+      ui.showAlert(`Error en acceso rápido Probar: ${err.message}`, "danger");
+      ui.log("ERROR", `Probar falló: ${err.message}`, "error");
+    }
+  });
+
   // Eventos WSS
   ws.onStatusChange(async (status, detail) => {
     wsAvailable = status === WsStatus.ONLINE;
     ui.setWsStatus(status);
     if (detail) ui.log("WSS", `${status}: ${detail}`, status === WsStatus.ONLINE ? "success" : "warn");
+    if (status === WsStatus.ONLINE && autoArmPending && apiAvailable) {
+      autoArmPending = false;
+      controller.armar();
+      ui.showAlert(`Modo Probar listo: envío real ARMADO hacia Unidad #${getSelectedVehicleId()}.`, "success");
+    }
     if (status !== WsStatus.ONLINE && controller.armed) {
       ui.renderProposal(null);
       await controller.desarmar("Desconexión WSS", apiAvailable);

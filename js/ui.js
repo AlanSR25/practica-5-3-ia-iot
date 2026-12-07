@@ -53,6 +53,7 @@ export class VoiceUiManager {
 
       btnAuthModal: document.getElementById("btnAuthModal"),
       btnAuthLabel: document.getElementById("btnAuthLabel"),
+      btnProbarModal: document.getElementById("btnProbarModal"),
       modalAuthEl: document.getElementById("modalAuth"),
       formAuth: document.getElementById("formAuth"),
       authCorreo: document.getElementById("authCorreo"),
