@@ -3,7 +3,7 @@
  * y del servicio auxiliar de IA (Práctica 5.3). Sin secretos embebidos.
  */
 
-const DEFAULT_API_HOST = "thomson-genetics-breaking-blond.trycloudflare.com";
+const DEFAULT_API_HOST = "impulsatuweb.com.mx/iot-api";
 
 export const CONFIG = {
   // 21 APIs existentes en AWS EC2 (vía HTTPS/WSS)
@@ -13,7 +13,7 @@ export const CONFIG = {
   DEFAULT_VEHICLE_ID: 2,
 
   // Servicio auxiliar de IA (puerto 8001 en EC2 detrás de proxy HTTPS o localhost en desarrollo)
-  AI_SERVICE_URL: "http://127.0.0.1:8001",
+  AI_SERVICE_URL: "https://impulsatuweb.com.mx/iot-ia",
 
   ENDPOINTS: {
     HEALTH: "/health",
