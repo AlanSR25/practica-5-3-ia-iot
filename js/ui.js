@@ -3,8 +3,8 @@
  * Todo dato remoto se renderiza exclusivamente con textContent (prevención XSS).
  */
 
-import { VoiceState } from "./command-controller.js?v=20261206b";
-import { WsStatus } from "./ws-client.js?v=20261206b";
+import { VoiceState } from "./command-controller.js?v=20261206d";
+import { WsStatus } from "./ws-client.js?v=20261206d";
 
 const MAX_CONSOLE_LINES = 60;
 
@@ -19,6 +19,8 @@ export class VoiceUiManager {
       badgeEstadoSistema: document.getElementById("badgeEstadoSistema"),
       badgeModoOperacion: document.getElementById("badgeModoOperacion"),
 
+      voiceStage: document.getElementById("voiceStage"),
+      voiceLiveCaption: document.getElementById("voiceLiveCaption"),
       waveformCanvas: document.getElementById("waveformCanvas"),
       txtGrabacionTimer: document.getElementById("txtGrabacionTimer"),
       btnGrabar: document.getElementById("btnGrabar"),
@@ -63,7 +65,9 @@ export class VoiceUiManager {
       authApiUrl: document.getElementById("authApiUrl"),
       authAiUrl: document.getElementById("authAiUrl"),
       authErrorAlert: document.getElementById("authErrorAlert"),
+      voiceCmdCards: Array.from(document.querySelectorAll(".voice-cmd-card[data-cmd]")),
     };
+    this._cmdHighlightTimer = null;
 
     this.authModal =
       this.dom.modalAuthEl && window.bootstrap?.Modal
@@ -191,18 +195,49 @@ export class VoiceUiManager {
     if (this.dom.btnGrabar) this.dom.btnGrabar.disabled = isRecording || isBusy;
     if (this.dom.btnFinalizar) this.dom.btnFinalizar.disabled = !isRecording;
     if (this.dom.btnCancelarGrabacion) this.dom.btnCancelarGrabacion.disabled = !isRecording;
+    if (this.dom.voiceStage && !this.dom.btnEscuchaContinua?.classList.contains("active-listening")) {
+      this.dom.voiceStage.classList.toggle("listening", isRecording);
+    }
   }
 
   setContinuousListeningVisual(active) {
     const btn = this.dom.btnEscuchaContinua;
-    if (!btn) return;
-    btn.className = active
-      ? "btn btn-danger btn-touch w-100 fw-semibold"
-      : "btn btn-outline-info btn-touch w-100 fw-semibold";
-    btn.setAttribute("aria-pressed", String(active));
-    btn.innerHTML = active
-      ? '<i class="bi bi-broadcast me-1"></i>Escuchando... (Parar)'
-      : '<i class="bi bi-broadcast me-1"></i>Escucha Continua';
+    if (btn) {
+      btn.className = active
+        ? "btn btn-voice-continuous active-listening btn-touch w-100 fw-semibold"
+        : "btn btn-voice-continuous btn-touch w-100 fw-semibold";
+      btn.setAttribute("aria-pressed", String(active));
+      btn.innerHTML = active
+        ? '<i class="bi bi-broadcast me-1"></i>Escuchando... (Parar)'
+        : '<i class="bi bi-broadcast me-1"></i>Escucha Continua';
+    }
+    if (this.dom.voiceStage) {
+      this.dom.voiceStage.classList.toggle("listening", active);
+    }
+    this.setLiveCaption(active ? "Escucha continua activa · Di un comando..." : "Pulsa Hablar o Escucha Continua");
+  }
+
+  setLiveCaption(text) {
+    if (this.dom.voiceLiveCaption) {
+      this.dom.voiceLiveCaption.textContent = text || "Pulsa Hablar o Escucha Continua";
+    }
+  }
+
+  highlightCommandCard(codeName, durationMs = 1800) {
+    if (!this.dom.voiceCmdCards?.length) return;
+    const norm = codeName === "SUBIR_PALA" ? "SUBIR" : codeName === "BAJAR_PALA" ? "BAJAR" : codeName;
+    if (this._cmdHighlightTimer) {
+      clearTimeout(this._cmdHighlightTimer);
+      this._cmdHighlightTimer = null;
+    }
+    this.dom.voiceCmdCards.forEach((card) => {
+      card.classList.toggle("is-active", card.dataset.cmd === norm);
+    });
+    if (durationMs > 0) {
+      this._cmdHighlightTimer = setTimeout(() => {
+        this.dom.voiceCmdCards.forEach((c) => c.classList.remove("is-active"));
+      }, durationMs);
+    }
   }
 
   setRecordingTimer(elapsedMs, maxMs) {

@@ -8,7 +8,7 @@
   <link rel="icon" type="image/svg+xml" href="assets/icons/favicon.svg" />
   <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet" />
   <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet" />
-  <link rel="stylesheet" href="css/styles.css?v=20261206c" />
+  <link rel="stylesheet" href="css/styles.css?v=20261206d" />
 </head>
 
 <body>
@@ -90,20 +90,29 @@
             sensibles.
           </div>
 
-          <!-- Onda de audio en vivo -->
-          <div class="waveform-box mb-3">
-            <canvas id="waveformCanvas" width="600" height="96" aria-label="Visualización de onda de audio"></canvas>
+          <!-- Escenario visual moderno de voz + onda de audio -->
+          <div id="voiceStage" class="voice-stage mb-3">
+            <div class="voice-orb-wrap" aria-hidden="true">
+              <div class="voice-orb-ring"></div>
+              <div class="voice-orb">
+                <i class="bi bi-mic-fill"></i>
+              </div>
+            </div>
+            <div id="voiceLiveCaption" class="voice-live-caption">Pulsa Hablar o Escucha Continua</div>
+            <div class="waveform-box">
+              <canvas id="waveformCanvas" width="600" height="44" aria-label="Visualización de onda de audio"></canvas>
+            </div>
           </div>
 
           <!-- Controles de voz: Por petición vs Escucha continua -->
           <div class="row g-2 mb-2">
             <div class="col-6">
-              <button id="btnGrabar" type="button" class="btn btn-primary btn-touch w-100 fw-semibold">
+              <button id="btnGrabar" type="button" class="btn btn-voice-primary btn-touch w-100 fw-semibold">
                 <i class="bi bi-mic-fill me-1"></i>Hablar (1 orden)
               </button>
             </div>
             <div class="col-6">
-              <button id="btnEscuchaContinua" type="button" class="btn btn-outline-info btn-touch w-100 fw-semibold" aria-pressed="false">
+              <button id="btnEscuchaContinua" type="button" class="btn btn-voice-continuous btn-touch w-100 fw-semibold" aria-pressed="false">
                 <i class="bi bi-broadcast me-1"></i>Escucha Continua
               </button>
             </div>
@@ -264,88 +273,103 @@
       </div>
     </div>
 
-    <!-- Tabla de frases naturales y catálogo real -->
-    <section class="ia-card p-3 mt-3" aria-label="Frases naturales y catálogo real">
-      <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+    <!-- Tarjetas visuales interactivas de comandos de voz -->
+    <section class="ia-card p-3 mt-3" aria-label="Comandos de voz disponibles">
+      <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
         <h2 class="h6 fw-bold text-white mb-0">
-          <i class="bi bi-chat-quote text-info me-1"></i>Frases en Español y Catálogo Real AWS
+          <i class="bi bi-chat-quote text-info me-1"></i>Comandos de Voz (Di cualquiera o toca para probar)
         </h2>
-        <small id="txtCatalogoEstado" class="text-secondary">Catálogo base cargado (inicia sesión para sincronizar con
-          RDS)</small>
+        <small id="txtCatalogoEstado" class="text-secondary">Catálogo base cargado (inicia sesión para sincronizar con RDS)</small>
       </div>
-      <div class="table-responsive">
-        <table class="table table-dark table-sm table-hover mb-0 small">
-          <thead>
-            <tr>
-              <th>Ejemplos de Frases Naturales</th>
-              <th>Código Canónico IA</th>
-              <th>Código Real RDS</th>
-              <th>Duración Acotada</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <td>"Avanza", "Muévete hacia adelante"</td>
-              <td><code>AVANZAR</code></td>
-              <td><code>1</code></td>
-              <td>500–1000 ms</td>
-            </tr>
-            <tr>
-              <td>"Retrocede", "Ve hacia atrás", "Reversa"</td>
-              <td><code>RETROCEDER</code></td>
-              <td><code>2</code></td>
-              <td>500–1000 ms</td>
-            </tr>
-            <tr>
-              <td>"Gira a la izquierda", "Voltea izquierda"</td>
-              <td><code>GIRAR_IZQUIERDA</code></td>
-              <td><code>3</code></td>
-              <td>500–1000 ms</td>
-            </tr>
-            <tr>
-              <td>"Gira a la derecha", "Voltea derecha"</td>
-              <td><code>GIRAR_DERECHA</code></td>
-              <td><code>4</code></td>
-              <td>500–1000 ms</td>
-            </tr>
-            <tr>
-              <td>"Sube", "Subir", "Sube el brazo"</td>
-              <td><code>SUBIR</code></td>
-              <td><code>5</code></td>
-              <td>500–1000 ms</td>
-            </tr>
-            <tr>
-              <td>"Baja", "Bajar", "Baja el brazo"</td>
-              <td><code>BAJAR</code></td>
-              <td><code>6</code></td>
-              <td>500–1000 ms</td>
-            </tr>
-            <tr>
-              <td>"Enciende las luces", "Apaga la luz"</td>
-              <td><code>LUCES</code></td>
-              <td><code>7</code></td>
-              <td>500–1000 ms</td>
-            </tr>
-            <tr>
-              <td>"Grabar secuencia", "Reproducir memoria"</td>
-              <td><code>GRABAR_SECUENCIA</code></td>
-              <td><code>8</code></td>
-              <td>500–1000 ms</td>
-            </tr>
-            <tr>
-              <td>"Detente", "Para", "Alto" (o botón rojo directo)</td>
-              <td><code>DETENER</code></td>
-              <td><code>9</code></td>
-              <td>0 ms (Inmediato)</td>
-            </tr>
-            <tr class="table-danger">
-              <td>"No avances", "Avanza y gira", silencio, "Hola"</td>
-              <td><code>null (Rechazado)</code></td>
-              <td>—</td>
-              <td>Sin movimiento</td>
-            </tr>
-          </tbody>
-        </table>
+
+      <div id="voiceGuideGrid" class="voice-guide-grid">
+        <button type="button" class="voice-cmd-card" data-cmd="AVANZAR" data-phrase="avanza">
+          <div class="voice-cmd-icon text-success"><i class="bi bi-arrow-up-circle-fill"></i></div>
+          <div class="voice-cmd-title">AVANZAR <span class="badge bg-success ms-1">#1</span></div>
+          <div class="voice-cmd-phrases">
+            <span class="voice-phrase-chip">"Avanza"</span>
+            <span class="voice-phrase-chip">"Adelante"</span>
+          </div>
+        </button>
+
+        <button type="button" class="voice-cmd-card" data-cmd="RETROCEDER" data-phrase="retrocede">
+          <div class="voice-cmd-icon text-info"><i class="bi bi-arrow-down-circle-fill"></i></div>
+          <div class="voice-cmd-title">ATRÁS <span class="badge bg-info text-dark ms-1">#2</span></div>
+          <div class="voice-cmd-phrases">
+            <span class="voice-phrase-chip">"Retrocede"</span>
+            <span class="voice-phrase-chip">"Atrás"</span>
+            <span class="voice-phrase-chip">"Reversa"</span>
+          </div>
+        </button>
+
+        <button type="button" class="voice-cmd-card" data-cmd="GIRAR_IZQUIERDA" data-phrase="izquierda">
+          <div class="voice-cmd-icon text-warning"><i class="bi bi-arrow-counterclockwise"></i></div>
+          <div class="voice-cmd-title">IZQUIERDA <span class="badge bg-warning text-dark ms-1">#3</span></div>
+          <div class="voice-cmd-phrases">
+            <span class="voice-phrase-chip">"Izquierda"</span>
+            <span class="voice-phrase-chip">"Gira izq."</span>
+          </div>
+        </button>
+
+        <button type="button" class="voice-cmd-card" data-cmd="GIRAR_DERECHA" data-phrase="derecha">
+          <div class="voice-cmd-icon text-warning"><i class="bi bi-arrow-clockwise"></i></div>
+          <div class="voice-cmd-title">DERECHA <span class="badge bg-warning text-dark ms-1">#4</span></div>
+          <div class="voice-cmd-phrases">
+            <span class="voice-phrase-chip">"Derecha"</span>
+            <span class="voice-phrase-chip">"Gira der."</span>
+          </div>
+        </button>
+
+        <button type="button" class="voice-cmd-card" data-cmd="SUBIR" data-phrase="sube">
+          <div class="voice-cmd-icon text-success"><i class="bi bi-chevron-double-up"></i></div>
+          <div class="voice-cmd-title">SUBIR <span class="badge bg-success ms-1">#5</span></div>
+          <div class="voice-cmd-phrases">
+            <span class="voice-phrase-chip">"Sube"</span>
+            <span class="voice-phrase-chip">"Arriba"</span>
+          </div>
+        </button>
+
+        <button type="button" class="voice-cmd-card" data-cmd="BAJAR" data-phrase="baja">
+          <div class="voice-cmd-icon text-warning"><i class="bi bi-chevron-double-down"></i></div>
+          <div class="voice-cmd-title">BAJAR <span class="badge bg-warning text-dark ms-1">#6</span></div>
+          <div class="voice-cmd-phrases">
+            <span class="voice-phrase-chip">"Baja"</span>
+            <span class="voice-phrase-chip">"Abajo"</span>
+          </div>
+        </button>
+
+        <button type="button" class="voice-cmd-card" data-cmd="LUCES" data-phrase="luces">
+          <div class="voice-cmd-icon text-warning"><i class="bi bi-lightbulb-fill"></i></div>
+          <div class="voice-cmd-title">LUCES <span class="badge bg-warning text-dark ms-1">#7</span></div>
+          <div class="voice-cmd-phrases">
+            <span class="voice-phrase-chip">"Luces"</span>
+            <span class="voice-phrase-chip">"Prende luz"</span>
+          </div>
+        </button>
+
+        <button type="button" class="voice-cmd-card" data-cmd="GRABAR_SECUENCIA" data-phrase="grabar">
+          <div class="voice-cmd-icon text-info"><i class="bi bi-record-circle-fill"></i></div>
+          <div class="voice-cmd-title">GRABAR <span class="badge bg-info text-dark ms-1">#8</span></div>
+          <div class="voice-cmd-phrases">
+            <span class="voice-phrase-chip">"Grabar"</span>
+            <span class="voice-phrase-chip">"Reproducir"</span>
+          </div>
+        </button>
+
+        <button type="button" class="voice-cmd-card" data-cmd="DETENER" data-phrase="detente">
+          <div class="voice-cmd-icon text-danger"><i class="bi bi-octagon-fill"></i></div>
+          <div class="voice-cmd-title">DETENER <span class="badge bg-danger ms-1">#9</span></div>
+          <div class="voice-cmd-phrases">
+            <span class="voice-phrase-chip">"Detente"</span>
+            <span class="voice-phrase-chip">"Para"</span>
+            <span class="voice-phrase-chip">"Alto"</span>
+          </div>
+        </button>
+      </div>
+
+      <div class="mt-3 p-2 rounded bg-danger bg-opacity-10 border border-danger-subtle small text-secondary d-flex align-items-center gap-2">
+        <i class="bi bi-shield-exclamation text-danger"></i>
+        <span><strong class="text-danger">Seguridad IA:</strong> Negaciones (<code>"No avances"</code>), órdenes dobles (<code>"Avanza y gira"</code>) o ruido se rechazan automáticamente sin mover la grúa.</span>
       </div>
     </section>
   </main>
@@ -401,7 +425,7 @@
   </footer>
 
   <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
-  <script type="module" src="js/app.js?v=20261206c"></script>
+  <script type="module" src="js/app.js?v=20261206d"></script>
 </body>
 
 </html>

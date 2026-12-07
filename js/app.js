@@ -3,13 +3,13 @@
  * Une AudioManager, AiClient, VoiceCommandController, ApiClient, WsClient y UI.
  */
 
-import { CONFIG } from "./config.js?v=20261206c";
-import { AudioManager } from "./audio-manager.js?v=20261206c";
-import { AiClient } from "./ai-client.js?v=20261206c";
-import { VoiceCommandController } from "./command-controller.js?v=20261206c";
-import { ApiClient, createRestCommandAdapter } from "./api-client.js?v=20261206c";
-import { WsClient, WsStatus } from "./ws-client.js?v=20261206c";
-import { VoiceUiManager } from "./ui.js?v=20261206c";
+import { CONFIG } from "./config.js?v=20261206d";
+import { AudioManager } from "./audio-manager.js?v=20261206d";
+import { AiClient } from "./ai-client.js?v=20261206d";
+import { VoiceCommandController } from "./command-controller.js?v=20261206d";
+import { ApiClient, createRestCommandAdapter } from "./api-client.js?v=20261206d";
+import { WsClient, WsStatus } from "./ws-client.js?v=20261206d";
+import { VoiceUiManager } from "./ui.js?v=20261206d";
 
 const ui = new VoiceUiManager();
 const api = new ApiClient();
@@ -81,6 +81,10 @@ function tryFastLocalMatch(rawText) {
 
 async function manejarPropuestaRecibida(proposal, { keepMoving = false } = {}) {
   const validated = controller.recibirPropuesta(proposal);
+  if (validated.valido) {
+    ui.highlightCommandCard(validated.codigo, keepMoving ? 0 : 1800);
+    ui.setLiveCaption(`"${validated.transcripcion}" → ${validated.codigo} (#${validated.codigo_numerico})`);
+  }
   if (validated.valido && (isDirectSendEnabled() || keepMoving)) {
     try {
       await controller.confirmarPropuesta({ autoStop: !keepMoving });
@@ -166,6 +170,7 @@ function iniciarCicloEscuchaContinua() {
       if (!text) continue;
 
       if (ui.dom.txtTranscripcion) ui.dom.txtTranscripcion.textContent = text;
+      ui.setLiveCaption(`Escuchado: "${text}"`);
 
       // Disparo inmediato incluso en resultado intermedio si dice detener/para/alto/stop o comando directo claro
       const fast = tryFastLocalMatch(text);
@@ -402,6 +407,7 @@ function bindEvents() {
         rec.onstart = () => {
           controller.marcarGrabando();
           if (ui.dom.txtTranscripcion) ui.dom.txtTranscripcion.textContent = "Escuchando...";
+          ui.setLiveCaption("Escuchando... di tu comando");
           ui.log("VOZ", "Escuchando en modo rápido (se envía solo al terminar de hablar).");
         };
 
@@ -413,8 +419,9 @@ function bindEvents() {
             else interim += chunk;
           }
           const preview = (finalTranscript || interim).trim();
-          if (preview && ui.dom.txtTranscripcion) {
-            ui.dom.txtTranscripcion.textContent = preview;
+          if (preview) {
+            if (ui.dom.txtTranscripcion) ui.dom.txtTranscripcion.textContent = preview;
+            ui.setLiveCaption(`"${preview}"`);
           }
           if (finalTranscript.trim() && !handledResult) {
             handledResult = true;
@@ -500,6 +507,16 @@ function bindEvents() {
     if (!text) return;
     ui.hideAlert();
     await interpretarTextoRapidoOIA(text);
+  });
+
+  // Tarjetas visuales interactivas de comandos: al pulsarlas prueban el comando al instante
+  ui.dom.voiceCmdCards?.forEach((card) => {
+    card.addEventListener("click", async () => {
+      const phrase = card.dataset.phrase;
+      if (!phrase) return;
+      ui.hideAlert();
+      await interpretarTextoRapidoOIA(phrase, { keepMoving: continuousListening });
+    });
   });
 
   ui.dom.btnConfirmarPropuesta?.addEventListener("click", async () => {
