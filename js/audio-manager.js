@@ -5,7 +5,7 @@
  * - Dibuja onda de audio en vivo sobre Canvas y libera siempre las pistas al finalizar/cancelar.
  */
 
-import { CONFIG } from "./config.js";
+import { CONFIG } from "./config.js?v=20261206b";
 
 export class AudioManager {
   constructor({ waveformCanvas = null, onAutoStop = null, onElapsedTick = null } = {}) {

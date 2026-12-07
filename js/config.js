@@ -55,12 +55,14 @@ export const CONFIG = {
     WS_MAX_RETRIES: 6,
   },
 
-  // Catálogo real de la excavadora IoT en Amazon RDS (códigos 1..9)
+  // Catálogo real de la grúa IoT en Amazon RDS (códigos 1..9)
   CATALOGO_REAL: {
     AVANZAR: 1,
     RETROCEDER: 2,
     GIRAR_IZQUIERDA: 3,
     GIRAR_DERECHA: 4,
+    SUBIR: 5,
+    BAJAR: 6,
     SUBIR_PALA: 5,
     BAJAR_PALA: 6,
     LUCES: 7,

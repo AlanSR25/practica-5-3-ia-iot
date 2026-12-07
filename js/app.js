@@ -3,13 +3,13 @@
  * Une AudioManager, AiClient, VoiceCommandController, ApiClient, WsClient y UI.
  */
 
-import { CONFIG } from "./config.js";
-import { AudioManager } from "./audio-manager.js";
-import { AiClient } from "./ai-client.js";
-import { VoiceCommandController } from "./command-controller.js";
-import { ApiClient, createRestCommandAdapter } from "./api-client.js";
-import { WsClient, WsStatus } from "./ws-client.js";
-import { VoiceUiManager } from "./ui.js";
+import { CONFIG } from "./config.js?v=20261206b";
+import { AudioManager } from "./audio-manager.js?v=20261206b";
+import { AiClient } from "./ai-client.js?v=20261206b";
+import { VoiceCommandController } from "./command-controller.js?v=20261206b";
+import { ApiClient, createRestCommandAdapter } from "./api-client.js?v=20261206b";
+import { WsClient, WsStatus } from "./ws-client.js?v=20261206b";
+import { VoiceUiManager } from "./ui.js?v=20261206b";
 
 const ui = new VoiceUiManager();
 const api = new ApiClient();
@@ -20,6 +20,103 @@ let apiAvailable = false;
 let wsAvailable = false;
 let aiAvailable = false;
 let autoArmPending = false;
+let activeSpeechRec = null;
+
+const SpeechRecognitionCtor =
+  typeof window !== "undefined" ? window.SpeechRecognition || window.webkitSpeechRecognition : null;
+
+function isDirectSendEnabled() {
+  return Boolean(ui.dom.chkEnvioDirecto?.checked);
+}
+
+/**
+ * Emparejamiento ultra-rápido (<5 ms) para órdenes directas y claras en español.
+ * Cualquier frase compleja, negación o duda se delega a Gemini/Groq en /voice/interpret.
+ */
+function tryFastLocalMatch(rawText) {
+  const clean = String(rawText || "")
+    .trim()
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[¡!¿?.,;:]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (!clean || /\b(no|nunca|jamas|tampoco|sin|ni|y\s+luego|despues|luego)\b/.test(clean)) {
+    return null;
+  }
+
+  const rules = [
+    [/^(avanza|avanzar|adelante|enfrente|ve adelante|ve hacia adelante|hacia adelante|para adelante|camina)$/, "AVANZAR", 800],
+    [/^(retrocede|retroceder|atras|reversa|hacia atras|para atras|ve hacia atras|ve atras)$/, "RETROCEDER", 800],
+    [/^(izquierda|gira izquierda|gira a la izquierda|girar izquierda|girar a la izquierda|voltea izquierda|voltea a la izquierda|a la izquierda)$/, "GIRAR_IZQUIERDA", 750],
+    [/^(derecha|gira derecha|gira a la derecha|girar derecha|girar a la derecha|voltea derecha|voltea a la derecha|a la derecha)$/, "GIRAR_DERECHA", 750],
+    [/^(sube|subir|arriba|sube la grua|sube el brazo|levantar|levanta)$/, "SUBIR", 800],
+    [/^(baja|bajar|abajo|baja la grua|baja el brazo)$/, "BAJAR", 800],
+    [/^(luz|luces|enciende la luz|enciende las luces|prende la luz|prende las luces|apaga la luz|apaga las luces)$/, "LUCES", 700],
+    [/^(graba|grabar|grabar secuencia|reproduce|reproducir|secuencia|memoria)$/, "GRABAR_SECUENCIA", 700],
+    [/^(detente|detener|para|parar|alto|stop|frena|quieto)$/, "DETENER", 0],
+  ];
+
+  for (const [regex, codigo, duracion_ms] of rules) {
+    if (regex.test(clean)) {
+      return {
+        valido: true,
+        transcripcion: rawText.trim(),
+        codigo,
+        duracion_ms,
+        motivo: "Reconocimiento rápido directo (voz).",
+        proveedor: "voz-rapida",
+        latencia_ms: 5,
+      };
+    }
+  }
+  return null;
+}
+
+async function manejarPropuestaRecibida(proposal) {
+  const validated = controller.recibirPropuesta(proposal);
+  if (validated.valido && isDirectSendEnabled()) {
+    try {
+      await controller.confirmarPropuesta();
+      ui.log("DIRECTO", `Ejecutado automáticamente: ${validated.codigo} (#${validated.codigo_numerico}).`, "success");
+    } catch (err) {
+      ui.showAlert(err.message, "warning");
+    }
+  }
+}
+
+async function interpretarTextoRapidoOIA(text) {
+  const clean = String(text || "").trim();
+  if (!clean) return;
+
+  const fast = tryFastLocalMatch(clean);
+  if (fast) {
+    await manejarPropuestaRecibida(fast);
+    return;
+  }
+
+  const proveedor = getSelectedProvider();
+  controller.marcarInterpretando(proveedor);
+  try {
+    const proposal = await aiClient.interpretText({ text: clean, provider: proveedor });
+    await manejarPropuestaRecibida(proposal);
+  } catch (err) {
+    controller.registrarErrorIA(err);
+  }
+}
+
+function stopSpeechRecognitionIfActive() {
+  if (activeSpeechRec) {
+    try {
+      activeSpeechRec.abort();
+    } catch {
+      // ignore
+    }
+    activeSpeechRec = null;
+  }
+}
 
 function getSelectedVehicleId() {
   return Number(ui.dom.selectVehiculo?.value || CONFIG.DEFAULT_VEHICLE_ID);
@@ -40,7 +137,8 @@ const controller = new VoiceCommandController({
   onEvent: (ev) => {
     if (ev.type === "PROPOSAL_READY") {
       ui.renderProposal(ev.proposal);
-      ui.log("IA", `Propuesta lista: "${ev.proposal.transcripcion}" → ${ev.proposal.codigo} (#${ev.proposal.codigo_numerico}). Requiere confirmación.`, "info");
+      const sufijo = isDirectSendEnabled() ? "Enviando directo..." : "Requiere confirmación.";
+      ui.log("IA", `Propuesta lista: "${ev.proposal.transcripcion}" → ${ev.proposal.codigo} (#${ev.proposal.codigo_numerico}). ${sufijo}`, "info");
     } else if (ev.type === "PROPOSAL_REJECTED") {
       ui.renderProposal(ev.proposal);
       ui.log("IA", `Rechazada: ${ev.proposal.motivo}`, "warn");
@@ -74,7 +172,7 @@ async function procesarAudioGrabado({ blob, mimeType, durationMs }) {
   controller.marcarInterpretando(proveedor);
   try {
     const proposal = await aiClient.interpretAudio({ blob, mimeType, durationMs, provider: proveedor });
-    controller.recibirPropuesta(proposal);
+    await manejarPropuestaRecibida(proposal);
   } catch (err) {
     controller.registrarErrorIA(err);
   }
@@ -168,10 +266,88 @@ function conectarWssUnidad() {
 // =========================================================================
 function bindEvents() {
   ui.dom.btnGrabar?.addEventListener("click", async () => {
+    ui.hideAlert();
+    ui.renderProposal(null);
+    ui.setRecordingTimer(0, CONFIG.AUDIO.MAX_DURATION_MS);
+
+    // Ruta ultra-rápida: Web Speech API (transcribe en tiempo real y corta automáticamente al terminar de hablar)
+    if (SpeechRecognitionCtor) {
+      try {
+        stopSpeechRecognitionIfActive();
+        const rec = new SpeechRecognitionCtor();
+        rec.lang = "es-MX";
+        rec.continuous = false;
+        rec.interimResults = true;
+        rec.maxAlternatives = 1;
+        activeSpeechRec = rec;
+
+        let finalTranscript = "";
+        let handledResult = false;
+
+        rec.onstart = () => {
+          controller.marcarGrabando();
+          if (ui.dom.txtTranscripcion) ui.dom.txtTranscripcion.textContent = "Escuchando...";
+          ui.log("VOZ", "Escuchando en modo rápido (se envía solo al terminar de hablar).");
+        };
+
+        rec.onresult = (event) => {
+          let interim = "";
+          for (let i = event.resultIndex; i < event.results.length; i++) {
+            const chunk = event.results[i][0]?.transcript || "";
+            if (event.results[i].isFinal) finalTranscript += `${chunk} `;
+            else interim += chunk;
+          }
+          const preview = (finalTranscript || interim).trim();
+          if (preview && ui.dom.txtTranscripcion) {
+            ui.dom.txtTranscripcion.textContent = preview;
+          }
+          if (finalTranscript.trim() && !handledResult) {
+            handledResult = true;
+            const spoken = finalTranscript.trim();
+            activeSpeechRec = null;
+            interpretarTextoRapidoOIA(spoken);
+          }
+        };
+
+        rec.onerror = async (ev) => {
+          activeSpeechRec = null;
+          if (ev.error === "aborted") return;
+          if (ev.error === "no-speech") {
+            controller.cancelarPropuesta("No se detectó voz. Intenta hablar más cerca del micrófono.");
+            return;
+          }
+          ui.log("VOZ", `Reconocimiento rápido no disponible (${ev.error}), cambiando a grabación de audio...`, "warn");
+          try {
+            await audioManager.startRecording();
+            controller.marcarGrabando();
+          } catch (err) {
+            ui.showAlert(`No se pudo acceder al micrófono: ${err.message}.`, "warning");
+          }
+        };
+
+        rec.onend = () => {
+          activeSpeechRec = null;
+          if (!handledResult && controller.state === "GRABANDO") {
+            const fallbackText = (ui.dom.txtTranscripcion?.textContent || "").trim();
+            if (fallbackText && fallbackText !== "Escuchando..." && fallbackText !== "—") {
+              handledResult = true;
+              interpretarTextoRapidoOIA(fallbackText);
+            } else {
+              controller.cancelarPropuesta("Escucha finalizada sin texto reconocido.");
+            }
+          }
+        };
+
+        rec.start();
+        return;
+      } catch (err) {
+        activeSpeechRec = null;
+        ui.log("VOZ", `Fallback a grabación de audio: ${err.message}`, "warn");
+      }
+    }
+
+    // Respaldo: MediaRecorder + envío de audio al servicio IA
     try {
-      ui.hideAlert();
-      ui.renderProposal(null);
-      ui.setRecordingTimer(0, CONFIG.AUDIO.MAX_DURATION_MS);
       await audioManager.startRecording();
       controller.marcarGrabando();
       ui.log("AUDIO", "Micrófono activo (máx. 8 s / 2 MB). Pronuncia una sola instrucción en español.");
@@ -182,6 +358,14 @@ function bindEvents() {
   });
 
   ui.dom.btnFinalizar?.addEventListener("click", async () => {
+    if (activeSpeechRec) {
+      try {
+        activeSpeechRec.stop();
+      } catch {
+        // ignore
+      }
+      return;
+    }
     const res = await audioManager.stopRecording();
     if (!res.cancelled && res.blob) {
       await procesarAudioGrabado(res);
@@ -189,6 +373,7 @@ function bindEvents() {
   });
 
   ui.dom.btnCancelarGrabacion?.addEventListener("click", () => {
+    stopSpeechRecognitionIfActive();
     audioManager.cancelRecording();
     controller.cancelarPropuesta("Grabación cancelada por usuario");
     ui.setRecordingTimer(0, CONFIG.AUDIO.MAX_DURATION_MS);
@@ -199,14 +384,7 @@ function bindEvents() {
     const text = ui.dom.inputTextoPrueba?.value.trim();
     if (!text) return;
     ui.hideAlert();
-    const proveedor = getSelectedProvider();
-    controller.marcarInterpretando(proveedor);
-    try {
-      const proposal = await aiClient.interpretText({ text, provider: proveedor });
-      controller.recibirPropuesta(proposal);
-    } catch (err) {
-      controller.registrarErrorIA(err);
-    }
+    await interpretarTextoRapidoOIA(text);
   });
 
   ui.dom.btnConfirmarPropuesta?.addEventListener("click", async () => {
@@ -224,6 +402,7 @@ function bindEvents() {
 
   // DETENER directo e independiente de la IA (botón + teclado Espacio/Esc)
   ui.dom.btnDetenerDirecto?.addEventListener("click", () => {
+    stopSpeechRecognitionIfActive();
     audioManager.cancelRecording();
     ui.renderProposal(null);
     controller.detenerDirecto("BOTON_DETENER_DIRECTO");
@@ -234,6 +413,7 @@ function bindEvents() {
     if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
     if (e.code === "Space" || e.code === "Escape") {
       e.preventDefault();
+      stopSpeechRecognitionIfActive();
       audioManager.cancelRecording();
       ui.renderProposal(null);
       controller.detenerDirecto(`TECLADO_${e.code.toUpperCase()}`);
@@ -330,16 +510,20 @@ function bindEvents() {
 
   // Botón Probar dentro del modal de Login: inicia sesión, conecta WSS y arma envío real automáticamente
   ui.dom.btnProbarModal?.addEventListener("click", async () => {
+    const btn = ui.dom.btnProbarModal;
+    const originalHtml = btn.innerHTML;
+    btn.disabled = true;
+    btn.textContent = "Conectando...";
+    ui.dom.authErrorAlert?.classList.add("d-none");
+
     try {
       ui.hideAlert();
-      ui.authModal?.hide();
       autoArmPending = true;
 
-      if (!api.getToken()) {
-        const res = await api.login("cliente1@gmail.com", "Cliente123!");
-        ui.setAuthUser(res.usuario);
-        ui.log("PROBAR", `Sesión rápida iniciada (${res.usuario.correo}).`, "success");
-      }
+      const res = await api.login("cliente1@gmail.com", "Cliente123!");
+      ui.setAuthUser(res.usuario);
+      ui.authModal?.hide();
+      ui.log("PROBAR", `Sesión rápida iniciada (${res.usuario.correo}).`, "success");
 
       await checkAllHealth();
       await sincronizarCatalogoYVehiculos();
@@ -352,8 +536,15 @@ function bindEvents() {
       }
     } catch (err) {
       autoArmPending = false;
+      if (ui.dom.authErrorAlert) {
+        ui.dom.authErrorAlert.textContent = `No se pudo entrar en modo Probar: ${err.message}`;
+        ui.dom.authErrorAlert.classList.remove("d-none");
+      }
       ui.showAlert(`Error en acceso rápido Probar: ${err.message}`, "danger");
       ui.log("ERROR", `Probar falló: ${err.message}`, "error");
+    } finally {
+      btn.disabled = false;
+      btn.innerHTML = originalHtml;
     }
   });
 

@@ -1,5 +1,6 @@
 <!DOCTYPE html>
 <html lang="es" data-bs-theme="dark">
+
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -7,8 +8,9 @@
   <link rel="icon" type="image/svg+xml" href="assets/icons/favicon.svg" />
   <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet" />
   <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet" />
-  <link rel="stylesheet" href="css/styles.css" />
+  <link rel="stylesheet" href="css/styles.css?v=20261206b" />
 </head>
+
 <body>
   <!-- Encabezado con 4 indicadores separados: IA, API AWS, WSS y RDS -->
   <header class="border-bottom border-secondary-subtle bg-black bg-opacity-50 py-2 sticky-top">
@@ -53,7 +55,9 @@
           <!-- Aviso de privacidad explícito (sección 10.5) -->
           <div class="alert alert-secondary py-2 small mb-3">
             <i class="bi bi-info-circle text-info me-1"></i>
-            <strong>Aviso de privacidad:</strong> Al grabar, tu clip de voz (máx. 8 s / 2 MB) se envía al proveedor externo seleccionado (Gemini o Groq) a través del servicio auxiliar. No grabes a terceros ni datos sensibles.
+            <strong>Aviso de privacidad:</strong> Al grabar, tu clip de voz (máx. 8 s / 2 MB) se envía al proveedor
+            externo seleccionado (Gemini o Groq) a través del servicio auxiliar. No grabes a terceros ni datos
+            sensibles.
           </div>
 
           <!-- Onda de audio en vivo -->
@@ -65,7 +69,7 @@
           <div class="row g-2 mb-3">
             <div class="col-4">
               <button id="btnGrabar" type="button" class="btn btn-primary btn-touch w-100 fw-semibold">
-                <i class="bi bi-mic-fill me-1"></i>Grabar
+                <i class="bi bi-mic-fill me-1"></i>Hablar
               </button>
             </div>
             <div class="col-4">
@@ -74,7 +78,8 @@
               </button>
             </div>
             <div class="col-4">
-              <button id="btnCancelarGrabacion" type="button" class="btn btn-outline-secondary btn-touch w-100" disabled>
+              <button id="btnCancelarGrabacion" type="button" class="btn btn-outline-secondary btn-touch w-100"
+                disabled>
                 <i class="bi bi-x-circle me-1"></i>Cancelar
               </button>
             </div>
@@ -82,23 +87,27 @@
 
           <!-- Botón DETENER prioritario directo e independiente de la IA -->
           <div class="mb-3">
-            <button
-              id="btnDetenerDirecto"
-              type="button"
-              class="btn btn-stop-emergency w-100 d-flex align-items-center justify-content-center gap-2"
-              accesskey="s"
-              aria-label="Detener directamente comando 9 sin IA (Espacio o Escape)"
-            >
+            <button id="btnDetenerDirecto" type="button"
+              class="btn btn-stop-emergency w-100 d-flex align-items-center justify-content-center gap-2" accesskey="s"
+              aria-label="Detener directamente comando 9 sin IA (Espacio o Escape)">
               <i class="bi bi-octagon-fill fs-5"></i>
               <span>DETENER DIRECTO (9 · Sin IA) · [Espacio / Esc]</span>
             </button>
           </div>
 
-          <!-- Tarjeta de Propuesta IA + Confirmación explícita obligatoria -->
+          <!-- Tarjeta de Propuesta IA + Switch Envío Directo / Confirmación -->
           <div id="cardPropuesta" class="p-3 rounded bg-black bg-opacity-35 border border-info-subtle mb-3">
-            <h2 class="h6 fw-bold text-info mb-2">
-              <i class="bi bi-stars me-1"></i>Propuesta de la IA (Requiere Confirmación Explícita)
-            </h2>
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+              <h2 class="h6 fw-bold text-info mb-0">
+                <i class="bi bi-stars me-1"></i>Interpretación de Voz / IA
+              </h2>
+              <div class="form-check form-switch mb-0">
+                <input class="form-check-input" type="checkbox" role="switch" id="chkEnvioDirecto" checked />
+                <label class="form-check-label small text-light fw-semibold" for="chkEnvioDirecto">
+                  Envío directo (sin confirmar)
+                </label>
+              </div>
+            </div>
             <div class="row g-2 mb-2">
               <div class="col-12 col-sm-6">
                 <div class="telemetry-label">Transcripción</div>
@@ -115,7 +124,8 @@
             <pre id="txtPropuestaJson" class="json-preview mb-3">{}</pre>
             <div class="row g-2">
               <div class="col-6">
-                <button id="btnConfirmarPropuesta" type="button" class="btn btn-success btn-touch w-100 fw-bold" disabled>
+                <button id="btnConfirmarPropuesta" type="button" class="btn btn-success btn-touch w-100 fw-bold"
+                  disabled>
                   <i class="bi bi-check-circle me-1"></i>Confirmar y Enviar
                 </button>
               </div>
@@ -148,7 +158,8 @@
                 <button id="btnModoLocal" type="button" class="btn btn-sm btn-info w-100 fw-semibold">Local</button>
               </div>
               <div class="col-6 col-md-2">
-                <button id="btnArmarEnvio" type="button" class="btn btn-sm btn-outline-success w-100 fw-semibold">Habilitar Envío</button>
+                <button id="btnArmarEnvio" type="button"
+                  class="btn btn-sm btn-outline-success w-100 fw-semibold">Habilitar Envío</button>
               </div>
             </div>
           </div>
@@ -195,8 +206,10 @@
             Si no tienes micrófono o se denegó el permiso, prueba una frase en español contra el mismo servicio IA:
           </small>
           <div class="input-group input-group-sm">
-            <input id="inputTextoPrueba" type="text" class="form-control bg-dark text-white border-secondary" placeholder="Ej: levanta la pala, avanza un poco, no gires..." />
-            <button id="btnEnviarTextoPrueba" type="button" class="btn btn-warning text-dark fw-semibold">Interpretar</button>
+            <input id="inputTextoPrueba" type="text" class="form-control bg-dark text-white border-secondary"
+              placeholder="Ej: sube, avanza, gira a la izquierda, no gires..." />
+            <button id="btnEnviarTextoPrueba" type="button"
+              class="btn btn-warning text-dark fw-semibold">Interpretar</button>
           </div>
         </section>
 
@@ -206,7 +219,8 @@
             <h2 class="h6 fw-bold text-white mb-0">
               <i class="bi bi-terminal text-success me-1"></i>Consola de Eventos
             </h2>
-            <button id="btnLimpiarConsola" type="button" class="btn btn-sm btn-outline-secondary py-0 px-2">Limpiar</button>
+            <button id="btnLimpiarConsola" type="button"
+              class="btn btn-sm btn-outline-secondary py-0 px-2">Limpiar</button>
           </div>
           <div id="consoleBox" class="console-box" role="log" aria-live="polite"></div>
         </section>
@@ -219,7 +233,8 @@
         <h2 class="h6 fw-bold text-white mb-0">
           <i class="bi bi-chat-quote text-info me-1"></i>Frases en Español y Catálogo Real AWS
         </h2>
-        <small id="txtCatalogoEstado" class="text-secondary">Catálogo base cargado (inicia sesión para sincronizar con RDS)</small>
+        <small id="txtCatalogoEstado" class="text-secondary">Catálogo base cargado (inicia sesión para sincronizar con
+          RDS)</small>
       </div>
       <div class="table-responsive">
         <table class="table table-dark table-sm table-hover mb-0 small">
@@ -263,11 +278,13 @@
           <form id="formAuth">
             <div class="mb-2">
               <label for="authCorreo" class="form-label small text-secondary">Correo registrado en AWS</label>
-              <input id="authCorreo" type="email" class="form-control bg-dark text-white border-secondary" required autocomplete="username" placeholder="usuario@dominio.com" />
+              <input id="authCorreo" type="email" class="form-control bg-dark text-white border-secondary" required
+                autocomplete="username" placeholder="usuario@dominio.com" />
             </div>
             <div class="mb-3">
               <label for="authPassword" class="form-label small text-secondary">Contraseña</label>
-              <input id="authPassword" type="password" class="form-control bg-dark text-white border-secondary" required autocomplete="current-password" placeholder="••••••••" />
+              <input id="authPassword" type="password" class="form-control bg-dark text-white border-secondary" required
+                autocomplete="current-password" placeholder="••••••••" />
             </div>
             <button type="submit" class="btn btn-info text-dark fw-bold w-100 btn-touch mb-2">
               <i class="bi bi-box-arrow-in-right me-1"></i>Iniciar Sesión y Conectar WSS
@@ -290,12 +307,14 @@
         Desarrollado por <strong class="text-white">Alan Santiago Rodríguez</strong> (Matrícula: 22200767) · 2026
       </p>
       <small class="text-secondary">
-        TecNM Campus Pachuca · Implementación de Soluciones IoT · Práctica 5.3 IA para IoT (Gemini / Groq + GitHub Pages + AWS)
+        TecNM Campus Pachuca · Implementación de Soluciones IoT · Práctica 5.3 IA para IoT (Gemini / Groq + GitHub Pages
+        + AWS)
       </small>
     </div>
   </footer>
 
   <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
-  <script type="module" src="js/app.js"></script>
+  <script type="module" src="js/app.js?v=20261206b"></script>
 </body>
+
 </html>

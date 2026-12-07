@@ -3,8 +3,8 @@
  * Todo dato remoto se renderiza exclusivamente con textContent (prevención XSS).
  */
 
-import { VoiceState } from "./command-controller.js";
-import { WsStatus } from "./ws-client.js";
+import { VoiceState } from "./command-controller.js?v=20261206b";
+import { WsStatus } from "./ws-client.js?v=20261206b";
 
 const MAX_CONSOLE_LINES = 60;
 
@@ -38,6 +38,7 @@ export class VoiceUiManager {
       txtPropuestaJson: document.getElementById("txtPropuestaJson"),
       btnConfirmarPropuesta: document.getElementById("btnConfirmarPropuesta"),
       btnRechazarPropuesta: document.getElementById("btnRechazarPropuesta"),
+      chkEnvioDirecto: document.getElementById("chkEnvioDirecto"),
 
       telLatencia: document.getElementById("telLatencia"),
       telHttp: document.getElementById("telHttp"),

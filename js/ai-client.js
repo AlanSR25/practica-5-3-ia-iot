@@ -5,13 +5,19 @@
  * - Nunca contiene claves de Gemini ni Groq en el navegador.
  */
 
-import { CONFIG } from "./config.js";
+import { CONFIG } from "./config.js?v=20261206b";
 
 const AI_URL_KEY = "ia_iot_service_url";
 
 export class AiClient {
   constructor({ getToken = () => "" } = {}) {
-    this.baseUrl = sessionStorage.getItem(AI_URL_KEY) || CONFIG.AI_SERVICE_URL;
+    const stored = sessionStorage.getItem(AI_URL_KEY);
+    if (stored && stored.includes("trycloudflare.com")) {
+      sessionStorage.removeItem(AI_URL_KEY);
+      this.baseUrl = CONFIG.AI_SERVICE_URL;
+    } else {
+      this.baseUrl = stored || CONFIG.AI_SERVICE_URL;
+    }
     this.getToken = getToken;
   }
 
