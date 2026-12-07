@@ -55,7 +55,15 @@ export class AudioManager {
     }
     if (this.recording) return;
 
-    this.stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+    this.stream = await navigator.mediaDevices.getUserMedia({
+      audio: {
+        noiseSuppression: true,
+        echoCancellation: true,
+        autoGainControl: true,
+        channelCount: 1,
+      },
+      video: false,
+    });
     this.mimeType = this.selectSupportedMimeType();
     this.chunks = [];
     this.cancelled = false;

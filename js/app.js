@@ -3,13 +3,13 @@
  * Une AudioManager, AiClient, VoiceCommandController, ApiClient, WsClient y UI.
  */
 
-import { CONFIG } from "./config.js?v=20261206d";
-import { AudioManager } from "./audio-manager.js?v=20261206d";
-import { AiClient } from "./ai-client.js?v=20261206d";
-import { VoiceCommandController } from "./command-controller.js?v=20261206d";
-import { ApiClient, createRestCommandAdapter } from "./api-client.js?v=20261206d";
-import { WsClient, WsStatus } from "./ws-client.js?v=20261206d";
-import { VoiceUiManager } from "./ui.js?v=20261206d";
+import { CONFIG } from "./config.js?v=20261206e";
+import { AudioManager } from "./audio-manager.js?v=20261206e";
+import { AiClient } from "./ai-client.js?v=20261206e";
+import { VoiceCommandController } from "./command-controller.js?v=20261206e";
+import { ApiClient, createRestCommandAdapter } from "./api-client.js?v=20261206e";
+import { WsClient, WsStatus } from "./ws-client.js?v=20261206e";
+import { VoiceUiManager } from "./ui.js?v=20261206e";
 
 const ui = new VoiceUiManager();
 const api = new ApiClient();
@@ -51,32 +51,65 @@ function tryFastLocalMatch(rawText) {
     return null;
   }
 
+  // Prioridad máxima: si detecta una palabra de parada (incluso con ruido alrededor), detiene de inmediato
+  if (/\b(detente|detener|para|parar|alto|stop|frena|quieto)\b/.test(clean)) {
+    return {
+      valido: true,
+      transcripcion: rawText.trim(),
+      codigo: "DETENER",
+      duracion_ms: 0,
+      motivo: "Parada rápida detectada por voz.",
+      proveedor: "voz-rapida",
+      latencia_ms: 4,
+    };
+  }
+
+  // Buscar un único comando claro dentro de la frase (tolerante a ruido/muletillas alrededor)
   const rules = [
-    [/^(avanza|avanzar|adelante|enfrente|ve adelante|ve hacia adelante|hacia adelante|para adelante|camina)$/, "AVANZAR", 800],
-    [/^(retrocede|retroceder|atras|reversa|hacia atras|para atras|ve hacia atras|ve atras)$/, "RETROCEDER", 800],
-    [/^(izquierda|gira izquierda|gira a la izquierda|girar izquierda|girar a la izquierda|voltea izquierda|voltea a la izquierda|a la izquierda)$/, "GIRAR_IZQUIERDA", 750],
-    [/^(derecha|gira derecha|gira a la derecha|girar derecha|girar a la derecha|voltea derecha|voltea a la derecha|a la derecha)$/, "GIRAR_DERECHA", 750],
-    [/^(sube|subir|arriba|sube la grua|sube el brazo|levantar|levanta)$/, "SUBIR", 800],
-    [/^(baja|bajar|abajo|baja la grua|baja el brazo)$/, "BAJAR", 800],
-    [/^(luz|luces|enciende la luz|enciende las luces|prende la luz|prende las luces|apaga la luz|apaga las luces)$/, "LUCES", 700],
-    [/^(graba|grabar|grabar secuencia|reproduce|reproducir|secuencia|memoria)$/, "GRABAR_SECUENCIA", 700],
-    [/^(detente|detener|para|parar|alto|stop|frena|quieto)$/, "DETENER", 0],
+    [/\b(avanza|avanzar|adelante|enfrente|camina)\b/, "AVANZAR", 800],
+    [/\b(retrocede|retroceder|atras|reversa)\b/, "RETROCEDER", 800],
+    [/\b(izquierda)\b/, "GIRAR_IZQUIERDA", 750],
+    [/\b(derecha)\b/, "GIRAR_DERECHA", 750],
+    [/\b(sube|subir|arriba|levanta|levantar)\b/, "SUBIR", 800],
+    [/\b(baja|bajar|abajo)\b/, "BAJAR", 800],
+    [/\b(luz|luces)\b/, "LUCES", 700],
+    [/\b(graba|grabar|reproduce|reproducir|secuencia|memoria)\b/, "GRABAR_SECUENCIA", 700],
   ];
 
+  const matched = [];
   for (const [regex, codigo, duracion_ms] of rules) {
     if (regex.test(clean)) {
-      return {
-        valido: true,
-        transcripcion: rawText.trim(),
-        codigo,
-        duracion_ms,
-        motivo: "Reconocimiento rápido directo (voz).",
-        proveedor: "voz-rapida",
-        latencia_ms: 5,
-      };
+      matched.push({ codigo, duracion_ms });
     }
   }
+
+  // Solo aceptar si coincidió exactamente UN comando (si hay 2+ se deja a la validación/IA rechazar orden múltiple)
+  if (matched.length === 1) {
+    return {
+      valido: true,
+      transcripcion: rawText.trim(),
+      codigo: matched[0].codigo,
+      duracion_ms: matched[0].duracion_ms,
+      motivo: "Reconocimiento rápido directo (tolerante a ruido).",
+      proveedor: "voz-rapida",
+      latencia_ms: 5,
+    };
+  }
   return null;
+}
+
+/**
+ * Revisa hasta 3 alternativas de Web Speech API para recuperar el comando aunque haya ruido de fondo.
+ */
+function pickBestAlternativeFromResult(result) {
+  let primary = (result[0]?.transcript || "").trim();
+  for (let j = 0; j < result.length; j++) {
+    const cand = (result[j]?.transcript || "").trim();
+    if (!cand) continue;
+    const match = tryFastLocalMatch(cand);
+    if (match) return { text: cand, fast: match };
+  }
+  return { text: primary, fast: null };
 }
 
 async function manejarPropuestaRecibida(proposal, { keepMoving = false } = {}) {
@@ -155,7 +188,7 @@ function iniciarCicloEscuchaContinua() {
   rec.lang = "es-MX";
   rec.continuous = true;
   rec.interimResults = true;
-  rec.maxAlternatives = 1;
+  rec.maxAlternatives = 3;
   activeSpeechRec = rec;
 
   rec.onstart = () => {
@@ -166,18 +199,17 @@ function iniciarCicloEscuchaContinua() {
     if (!continuousListening) return;
     for (let i = event.resultIndex; i < event.results.length; i++) {
       const result = event.results[i];
-      const text = (result[0]?.transcript || "").trim();
+      const { text, fast } = pickBestAlternativeFromResult(result);
       if (!text) continue;
 
       if (ui.dom.txtTranscripcion) ui.dom.txtTranscripcion.textContent = text;
       ui.setLiveCaption(`Escuchado: "${text}"`);
 
-      // Disparo inmediato incluso en resultado intermedio si dice detener/para/alto/stop o comando directo claro
-      const fast = tryFastLocalMatch(text);
+      // Disparo inmediato incluso en resultado intermedio si dice un comando claro o DETENER
       const now = performance.now();
       if (fast && (result.isFinal || fast.codigo === "DETENER")) {
         const dedupeKey = `${fast.codigo}`;
-        if (dedupeKey === lastContinuousCommandKey && now - lastContinuousCommandAt < 700) {
+        if (dedupeKey === lastContinuousCommandKey && now - lastContinuousCommandAt < 650) {
           continue;
         }
         lastContinuousCommandKey = dedupeKey;
@@ -398,7 +430,7 @@ function bindEvents() {
         rec.lang = "es-MX";
         rec.continuous = false;
         rec.interimResults = true;
-        rec.maxAlternatives = 1;
+        rec.maxAlternatives = 3;
         activeSpeechRec = rec;
 
         let finalTranscript = "";
@@ -414,7 +446,7 @@ function bindEvents() {
         rec.onresult = (event) => {
           let interim = "";
           for (let i = event.resultIndex; i < event.results.length; i++) {
-            const chunk = event.results[i][0]?.transcript || "";
+            const { text: chunk } = pickBestAlternativeFromResult(event.results[i]);
             if (event.results[i].isFinal) finalTranscript += `${chunk} `;
             else interim += chunk;
           }
