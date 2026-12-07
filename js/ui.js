@@ -22,6 +22,7 @@ export class VoiceUiManager {
       waveformCanvas: document.getElementById("waveformCanvas"),
       txtGrabacionTimer: document.getElementById("txtGrabacionTimer"),
       btnGrabar: document.getElementById("btnGrabar"),
+      btnEscuchaContinua: document.getElementById("btnEscuchaContinua"),
       btnFinalizar: document.getElementById("btnFinalizar"),
       btnCancelarGrabacion: document.getElementById("btnCancelarGrabacion"),
       btnDetenerDirecto: document.getElementById("btnDetenerDirecto"),
@@ -190,6 +191,18 @@ export class VoiceUiManager {
     if (this.dom.btnGrabar) this.dom.btnGrabar.disabled = isRecording || isBusy;
     if (this.dom.btnFinalizar) this.dom.btnFinalizar.disabled = !isRecording;
     if (this.dom.btnCancelarGrabacion) this.dom.btnCancelarGrabacion.disabled = !isRecording;
+  }
+
+  setContinuousListeningVisual(active) {
+    const btn = this.dom.btnEscuchaContinua;
+    if (!btn) return;
+    btn.className = active
+      ? "btn btn-danger btn-touch w-100 fw-semibold"
+      : "btn btn-outline-info btn-touch w-100 fw-semibold";
+    btn.setAttribute("aria-pressed", String(active));
+    btn.innerHTML = active
+      ? '<i class="bi bi-broadcast me-1"></i>Escuchando... (Parar)'
+      : '<i class="bi bi-broadcast me-1"></i>Escucha Continua';
   }
 
   setRecordingTimer(elapsedMs, maxMs) {

@@ -3,13 +3,13 @@
  * Une AudioManager, AiClient, VoiceCommandController, ApiClient, WsClient y UI.
  */
 
-import { CONFIG } from "./config.js?v=20261206b";
-import { AudioManager } from "./audio-manager.js?v=20261206b";
-import { AiClient } from "./ai-client.js?v=20261206b";
-import { VoiceCommandController } from "./command-controller.js?v=20261206b";
-import { ApiClient, createRestCommandAdapter } from "./api-client.js?v=20261206b";
-import { WsClient, WsStatus } from "./ws-client.js?v=20261206b";
-import { VoiceUiManager } from "./ui.js?v=20261206b";
+import { CONFIG } from "./config.js?v=20261206c";
+import { AudioManager } from "./audio-manager.js?v=20261206c";
+import { AiClient } from "./ai-client.js?v=20261206c";
+import { VoiceCommandController } from "./command-controller.js?v=20261206c";
+import { ApiClient, createRestCommandAdapter } from "./api-client.js?v=20261206c";
+import { WsClient, WsStatus } from "./ws-client.js?v=20261206c";
+import { VoiceUiManager } from "./ui.js?v=20261206c";
 
 const ui = new VoiceUiManager();
 const api = new ApiClient();
@@ -21,6 +21,10 @@ let wsAvailable = false;
 let aiAvailable = false;
 let autoArmPending = false;
 let activeSpeechRec = null;
+let continuousListening = false;
+let continuousRestartTimer = null;
+let lastContinuousCommandAt = 0;
+let lastContinuousCommandKey = "";
 
 const SpeechRecognitionCtor =
   typeof window !== "undefined" ? window.SpeechRecognition || window.webkitSpeechRecognition : null;
@@ -75,25 +79,26 @@ function tryFastLocalMatch(rawText) {
   return null;
 }
 
-async function manejarPropuestaRecibida(proposal) {
+async function manejarPropuestaRecibida(proposal, { keepMoving = false } = {}) {
   const validated = controller.recibirPropuesta(proposal);
-  if (validated.valido && isDirectSendEnabled()) {
+  if (validated.valido && (isDirectSendEnabled() || keepMoving)) {
     try {
-      await controller.confirmarPropuesta();
-      ui.log("DIRECTO", `Ejecutado automáticamente: ${validated.codigo} (#${validated.codigo_numerico}).`, "success");
+      await controller.confirmarPropuesta({ autoStop: !keepMoving });
+      const modoTxt = keepMoving ? "CONTINUO (hasta nuevo comando o DETENER)" : "DIRECTO";
+      ui.log(modoTxt, `Ejecutado: ${validated.codigo} (#${validated.codigo_numerico}).`, "success");
     } catch (err) {
       ui.showAlert(err.message, "warning");
     }
   }
 }
 
-async function interpretarTextoRapidoOIA(text) {
+async function interpretarTextoRapidoOIA(text, { keepMoving = false } = {}) {
   const clean = String(text || "").trim();
   if (!clean) return;
 
   const fast = tryFastLocalMatch(clean);
   if (fast) {
-    await manejarPropuestaRecibida(fast);
+    await manejarPropuestaRecibida(fast, { keepMoving });
     return;
   }
 
@@ -101,20 +106,109 @@ async function interpretarTextoRapidoOIA(text) {
   controller.marcarInterpretando(proveedor);
   try {
     const proposal = await aiClient.interpretText({ text: clean, provider: proveedor });
-    await manejarPropuestaRecibida(proposal);
+    await manejarPropuestaRecibida(proposal, { keepMoving });
   } catch (err) {
     controller.registrarErrorIA(err);
   }
 }
 
 function stopSpeechRecognitionIfActive() {
+  if (continuousRestartTimer) {
+    clearTimeout(continuousRestartTimer);
+    continuousRestartTimer = null;
+  }
   if (activeSpeechRec) {
     try {
+      activeSpeechRec.onend = null;
+      activeSpeechRec.onerror = null;
+      activeSpeechRec.onresult = null;
       activeSpeechRec.abort();
     } catch {
       // ignore
     }
     activeSpeechRec = null;
+  }
+}
+
+function detenerEscuchaContinua({ enviarStop = false } = {}) {
+  const estabaActiva = continuousListening;
+  continuousListening = false;
+  stopSpeechRecognitionIfActive();
+  ui.setContinuousListeningVisual(false);
+  if (estabaActiva) {
+    ui.log("VOZ", "Escucha continua desactivada.", "warn");
+    if (enviarStop) {
+      controller.detenerDirecto("FIN_ESCUCHA_CONTINUA");
+    }
+  }
+}
+
+function iniciarCicloEscuchaContinua() {
+  if (!continuousListening || !SpeechRecognitionCtor) return;
+  stopSpeechRecognitionIfActive();
+
+  const rec = new SpeechRecognitionCtor();
+  rec.lang = "es-MX";
+  rec.continuous = true;
+  rec.interimResults = true;
+  rec.maxAlternatives = 1;
+  activeSpeechRec = rec;
+
+  rec.onstart = () => {
+    if (ui.dom.txtTranscripcion) ui.dom.txtTranscripcion.textContent = "Escucha continua activa...";
+  };
+
+  rec.onresult = (event) => {
+    if (!continuousListening) return;
+    for (let i = event.resultIndex; i < event.results.length; i++) {
+      const result = event.results[i];
+      const text = (result[0]?.transcript || "").trim();
+      if (!text) continue;
+
+      if (ui.dom.txtTranscripcion) ui.dom.txtTranscripcion.textContent = text;
+
+      // Disparo inmediato incluso en resultado intermedio si dice detener/para/alto/stop o comando directo claro
+      const fast = tryFastLocalMatch(text);
+      const now = performance.now();
+      if (fast && (result.isFinal || fast.codigo === "DETENER")) {
+        const dedupeKey = `${fast.codigo}`;
+        if (dedupeKey === lastContinuousCommandKey && now - lastContinuousCommandAt < 700) {
+          continue;
+        }
+        lastContinuousCommandKey = dedupeKey;
+        lastContinuousCommandAt = now;
+        manejarPropuestaRecibida(fast, { keepMoving: true });
+      } else if (result.isFinal) {
+        interpretarTextoRapidoOIA(text, { keepMoving: true });
+      }
+    }
+  };
+
+  rec.onerror = (ev) => {
+    if (!continuousListening || ev.error === "aborted") return;
+    if (ev.error === "not-allowed" || ev.error === "service-not-allowed") {
+      detenerEscuchaContinua();
+      ui.showAlert("Permiso de micrófono denegado para Escucha Continua.", "warning");
+      return;
+    }
+    // Errores temporales como no-speech o network: se reinicia en onend
+  };
+
+  rec.onend = () => {
+    activeSpeechRec = null;
+    if (continuousListening) {
+      continuousRestartTimer = setTimeout(() => {
+        if (continuousListening) iniciarCicloEscuchaContinua();
+      }, 220);
+    }
+  };
+
+  try {
+    rec.start();
+  } catch {
+    continuousRestartTimer = setTimeout(() => {
+      if (continuousListening) iniciarCicloEscuchaContinua();
+    }, 450);
   }
 }
 
@@ -265,7 +359,28 @@ function conectarWssUnidad() {
 // EVENTOS DE INTERFAZ, GRABACIÓN, CONFIRMACIÓN Y SEGURIDAD
 // =========================================================================
 function bindEvents() {
+  ui.dom.btnEscuchaContinua?.addEventListener("click", () => {
+    ui.hideAlert();
+    if (continuousListening) {
+      detenerEscuchaContinua({ enviarStop: true });
+      return;
+    }
+    if (!SpeechRecognitionCtor) {
+      ui.showAlert("Tu navegador no soporta Escucha Continua (usa Chrome o Edge). Puedes usar el botón Hablar.", "warning");
+      return;
+    }
+    audioManager.cancelRecording();
+    continuousListening = true;
+    lastContinuousCommandKey = "";
+    lastContinuousCommandAt = 0;
+    ui.setContinuousListeningVisual(true);
+    ui.log("VOZ", "Escucha Continua ACTIVADA: di comandos seguidos (avanza, izquierda, detente...) sin pausas.", "success");
+    ui.showAlert("Escucha Continua activa: el movimiento seguirá hasta que digas 'detente' o cambies de orden.", "info");
+    iniciarCicloEscuchaContinua();
+  });
+
   ui.dom.btnGrabar?.addEventListener("click", async () => {
+    if (continuousListening) detenerEscuchaContinua({ enviarStop: false });
     ui.hideAlert();
     ui.renderProposal(null);
     ui.setRecordingTimer(0, CONFIG.AUDIO.MAX_DURATION_MS);
@@ -402,7 +517,7 @@ function bindEvents() {
 
   // DETENER directo e independiente de la IA (botón + teclado Espacio/Esc)
   ui.dom.btnDetenerDirecto?.addEventListener("click", () => {
-    stopSpeechRecognitionIfActive();
+    detenerEscuchaContinua({ enviarStop: false });
     audioManager.cancelRecording();
     ui.renderProposal(null);
     controller.detenerDirecto("BOTON_DETENER_DIRECTO");
@@ -413,7 +528,7 @@ function bindEvents() {
     if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
     if (e.code === "Space" || e.code === "Escape") {
       e.preventDefault();
-      stopSpeechRecognitionIfActive();
+      detenerEscuchaContinua({ enviarStop: false });
       audioManager.cancelRecording();
       ui.renderProposal(null);
       controller.detenerDirecto(`TECLADO_${e.code.toUpperCase()}`);
@@ -458,6 +573,7 @@ function bindEvents() {
   // Seguridad al ocultar página: cancelar grabación, invalidar propuestas y desarmar
   document.addEventListener("visibilitychange", async () => {
     if (document.hidden) {
+      if (continuousListening) detenerEscuchaContinua({ enviarStop: false });
       if (audioManager.recording) audioManager.cancelRecording();
       if (controller.armed || controller.pendingProposal) {
         ui.renderProposal(null);

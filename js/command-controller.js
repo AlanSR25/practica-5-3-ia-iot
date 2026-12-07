@@ -202,7 +202,7 @@ export class VoiceCommandController {
     this.onEvent?.({ type: "PROPOSAL_CANCELLED", message: motivo });
   }
 
-  async confirmarPropuesta() {
+  async confirmarPropuesta({ autoStop = true } = {}) {
     if (!this.pendingProposal || !this.pendingProposal.valido) {
       throw new Error("No hay ninguna propuesta válida vigente para confirmar.");
     }
@@ -213,8 +213,8 @@ export class VoiceCommandController {
     this._setState(VoiceState.CONFIRMADO, `Confirmado: ${prop.codigo} (#${prop.codigo_numerico})`);
     await this._sendCommand(prop.codigo_numerico, prop.codigo, `IA_VOZ_${prop.proveedor.toUpperCase()}`);
 
-    // Si es un movimiento temporizado (no DETENER), emitir DETENER automático al terminar el pulso simulado
-    if (prop.codigo_numerico !== 9 && prop.duracion_ms >= 500) {
+    // Si es un movimiento temporizado (no DETENER) y autoStop está activo, emitir DETENER al terminar el pulso
+    if (autoStop && prop.codigo_numerico !== 9 && prop.duracion_ms >= 500) {
       const epoch = this.requestEpoch;
       this.pulseTimer = this.scheduleTimer(() => {
         this.pulseTimer = null;
